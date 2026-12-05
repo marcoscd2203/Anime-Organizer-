@@ -269,39 +269,96 @@ def main():
 
 def fix_batch_size(src, dst):
     """
-    Deja el tamaño de lote variable con el nombre "batch": la app lo fija en 1 al
-    analizar de a una imagen (así puede usar el acelerador NNAPI) o lo deja libre
-    para analizar varias imágenes por pasada.
+    Intenta dejar el tamaño de lote variable ("batch") para que la app analice varias
+    imágenes por pasada. El modelo convertido trae el lote 1 escrito dentro de sus
+    Reshape; se cambia ese 1 por 0 ("copiar la dimensión de la entrada") y se verifica
+    que 5 imágenes juntas den lo mismo que de a una. Si no, se deja el lote fijo en 1
+    (la app lo detecta y analiza de a una).
     """
     model = onnx.load(src)
+    patched = patch_reshapes(model)
     for value in list(model.graph.input) + list(model.graph.output):
         dims = value.type.tensor_type.shape.dim
         if len(dims) > 0:
             dims[0].ClearField("dim_value")
             dims[0].dim_param = "batch"
-    # Las formas intermedias guardadas pueden nombrar el lote de otra manera.
     del model.graph.value_info[:]
     onnx.save(model, dst)
+    print(f"Reshape adaptados al lote variable: {patched}")
+    if batch_consistent(dst):
+        report_batch_speed(dst)
+    else:
+        print("El lote variable no da los mismos resultados: se deja fijo en 1.")
+        model = onnx.load(src)
+        for value in list(model.graph.input) + list(model.graph.output):
+            dims = value.type.tensor_type.shape.dim
+            if len(dims) > 0 and not dims[0].HasField("dim_value"):
+                dims[0].ClearField("dim_param")
+                dims[0].dim_value = 1
+        onnx.save(model, dst)
     sess = ort.InferenceSession(dst, providers=["CPUExecutionProvider"])
     print(f"Entrada final: {sess.get_inputs()[0].shape}, salida: {sess.get_outputs()[0].shape}")
-    report_batch_speed(dst)
+
+
+def patch_reshapes(model):
+    from onnx import numpy_helper
+    consts = {i.name: i for i in model.graph.initializer}
+    const_nodes = {n.output[0]: n for n in model.graph.node if n.op_type == "Constant"}
+    count = 0
+    for node in model.graph.node:
+        if node.op_type != "Reshape" or len(node.input) < 2:
+            continue
+        name = node.input[1]
+        if name in consts:
+            shape = numpy_helper.to_array(consts[name]).copy()
+            if shape.ndim == 1 and len(shape) > 1 and shape[0] == 1:
+                shape[0] = 0
+                consts[name].CopyFrom(numpy_helper.from_array(shape.astype(np.int64), name))
+                count += 1
+        elif name in const_nodes:
+            for attr in const_nodes[name].attribute:
+                if attr.name == "value":
+                    shape = numpy_helper.to_array(attr.t).copy()
+                    if shape.ndim == 1 and len(shape) > 1 and shape[0] == 1:
+                        shape[0] = 0
+                        attr.t.CopyFrom(numpy_helper.from_array(shape.astype(np.int64)))
+                        count += 1
+    return count
+
+
+def batch_consistent(path):
+    try:
+        sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+        inp = sess.get_inputs()[0]
+        size = inp.shape[1] if isinstance(inp.shape[1], int) else 448
+        x = np.random.default_rng(1).uniform(0, 255, (5, size, size, 3)).astype(np.float32)
+        together = sess.run(None, {inp.name: x})[0]
+        alone = np.concatenate([sess.run(None, {inp.name: x[i:i + 1]})[0] for i in range(5)])
+        diff = float(np.abs(together - alone).max())
+        print(f"Lote de 5 vs de a una: diferencia máxima {diff:.6f}")
+        return together.shape[0] == 5 and diff < 1e-3
+    except Exception as e:
+        print(f"El lote variable falló: {e}")
+        return False
 
 
 def report_batch_speed(path):
     """Informe (no bloquea): tiempo por imagen según cuántas se analizan juntas."""
     import time
-    opts = ort.SessionOptions()
-    opts.intra_op_num_threads = 4
-    sess = ort.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
-    inp = sess.get_inputs()[0]
-    size = inp.shape[1] if isinstance(inp.shape[1], int) else 448
-    for n in (1, 5, 10):
-        x = np.random.default_rng(0).uniform(0, 255, (n, size, size, 3)).astype(np.float32)
-        sess.run(None, {inp.name: x})
-        t = time.perf_counter()
-        sess.run(None, {inp.name: x})
-        ms = (time.perf_counter() - t) * 1000 / n
-        print(f"Lote de {n}: {ms:.0f} ms por imagen")
+    try:
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 4
+        sess = ort.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
+        inp = sess.get_inputs()[0]
+        size = inp.shape[1] if isinstance(inp.shape[1], int) else 448
+        for n in (1, 5, 10):
+            x = np.random.default_rng(0).uniform(0, 255, (n, size, size, 3)).astype(np.float32)
+            sess.run(None, {inp.name: x})
+            t = time.perf_counter()
+            sess.run(None, {inp.name: x})
+            print(f"Lote de {n}: {(time.perf_counter() - t) * 1000 / n:.0f} ms por imagen")
+    except Exception as e:
+        print(f"No se pudo medir la velocidad por lote: {e}")
 
 
 if __name__ == "__main__":
