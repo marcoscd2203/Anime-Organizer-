@@ -129,7 +129,7 @@ fun SettingsScreen(state: UiState, vm: MainViewModel) {
         }
 
         SectionCard("Acerca de") {
-            Text("Anime Organizer 0.4")
+            Text("Anime Organizer 0.4.1")
             Hint(
                 "IA: WD v1.4 ConvNext v2 (SmilingWolf, Apache-2.0) con ONNX Runtime. Todo el análisis ocurre en " +
                     "el teléfono: la app no tiene permiso de Internet y ninguna imagen sale del dispositivo.",

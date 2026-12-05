@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Versión de un solo color para los íconos temáticos de Android 13+. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.76" android:scaleY="0.76" android:pivotX="54" android:pivotY="54">
+        <group android:rotation="-11" android:pivotX="42" android:pivotY="40">
+            <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M30.5,26 L53.5,26 Q57,26 57,29.5 L57,48.5 Q57,52 53.5,52 L30.5,52 Q27,52 27,48.5 L27,29.5 Q27,26 30.5,26 Z M31.5,28.5 L52.5,28.5 Q54.5,28.5 54.5,30.5 L54.5,44.5 Q54.5,46.5 52.5,46.5 L31.5,46.5 Q29.5,46.5 29.5,44.5 L29.5,30.5 Q29.5,28.5 31.5,28.5 Z" />
+            <path android:fillColor="#FF000000" android:pathData="M29.5,46.5 L37,38 L42,43 L46,39.5 L54.5,46.5 Z" />
+        </group>
+        <group android:rotation="10" android:pivotX="66" android:pivotY="38">
+            <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M54.5,24 L77.5,24 Q81,24 81,27.5 L81,46.5 Q81,50 77.5,50 L54.5,50 Q51,50 51,46.5 L51,27.5 Q51,24 54.5,24 Z M55.5,26.5 L76.5,26.5 Q78.5,26.5 78.5,28.5 L78.5,42.5 Q78.5,44.5 76.5,44.5 L55.5,44.5 Q53.5,44.5 53.5,42.5 L53.5,28.5 Q53.5,26.5 55.5,26.5 Z" />
+            <path android:fillColor="#FF000000" android:pathData="M53.5,44.5 L61,36 L66,41 L70,37.5 L78.5,44.5 Z" />
+        </group>
+        <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M19,52 Q19,48 23,48 L85,48 Q89,48 88.6,52 L86.4,79 Q86,83 82,83 L26,83 Q22,83 21.6,79 Z M54,55 C55.2,61.5 58.5,64.8 65,66 C58.5,67.2 55.2,70.5 54,77 C52.8,70.5 49.5,67.2 43,66 C49.5,64.8 52.8,61.5 54,55 Z M68,53 C68.5,55.6 69.4,56.5 72,57 C69.4,57.5 68.5,58.4 68,61 C67.5,58.4 66.6,57.5 64,57 C66.6,56.5 67.5,55.6 68,53 Z" />
+    </group>
+</vector>
