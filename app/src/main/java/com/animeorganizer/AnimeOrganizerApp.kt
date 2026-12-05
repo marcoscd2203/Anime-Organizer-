@@ -1,8 +1,14 @@
 package com.animeorganizer
 
 import android.app.Application
+import com.animeorganizer.data.CrashGuard
 
 class AnimeOrganizerApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        CrashGuard.installCrashLogger(this)
+    }
+
     /** Única instancia para toda la app: la usan las pantallas y el servicio de escaneo. */
     val organizer: Organizer by lazy { Organizer(this) }
 

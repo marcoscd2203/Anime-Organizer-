@@ -82,6 +82,14 @@ object MediaRepository {
      * MediaStore: no se recomprime ni se copia. Requiere que el usuario haya
      * aceptado antes la solicitud de `MediaStore.createWriteRequest`.
      */
+    /** Hay permiso para leer las imágenes (necesario para retomar la búsqueda sola). */
+    fun canRead(context: Context): Boolean {
+        val permission = if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_IMAGES
+        else android.Manifest.permission.READ_EXTERNAL_STORAGE
+        return androidx.core.content.ContextCompat.checkSelfPermission(context, permission) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
     /** Envía a la papelera del sistema (recuperable unos 30 días). */
     fun trashRequest(context: Context, uris: List<Uri>) =
         MediaStore.createTrashRequest(context.contentResolver, uris, true)

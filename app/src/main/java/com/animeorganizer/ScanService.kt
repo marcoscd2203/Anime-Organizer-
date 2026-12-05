@@ -44,16 +44,25 @@ class ScanService : Service() {
             return START_NOT_STICKY
         }
         createChannels(this)
-        ServiceCompat.startForeground(
-            this, PROGRESS_ID, progressNotification(organizer.state.value),
-            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
-        )
+        val started = runCatching {
+            ServiceCompat.startForeground(
+                this, PROGRESS_ID, progressNotification(organizer.state.value),
+                if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
+            )
+        }.isSuccess
+        if (!started) {
+            // Android no deja volver a primer plano desde segundo plano en este caso:
+            // la búsqueda sigue igual, y se reintenta al abrir la app.
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!watching) {
             watching = true
             keepCpuAwake()
             scope.launch {
                 var lastUpdate = 0L
-                organizer.state.takeWhile { it.scanning }.collect { s ->
+                // Si la app se cerró y Android reinició el servicio, espera a que se retome sola.
+                organizer.state.takeWhile { it.scanning || it.resuming }.collect { s ->
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastUpdate >= UPDATE_MS) {
                         lastUpdate = now
@@ -64,7 +73,8 @@ class ScanService : Service() {
                 finish(organizer.state.value)
             }
         }
-        return START_NOT_STICKY
+        // Si Android cierra el proceso a mitad de búsqueda, lo vuelve a iniciar y se retoma.
+        return START_STICKY
     }
 
     private fun finish(state: UiState) {
@@ -94,7 +104,7 @@ class ScanService : Service() {
     private fun progressNotification(state: UiState) =
         NotificationCompat.Builder(this, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle("Buscando a Miku y Teto…")
+            .setContentTitle(if (state.resuming) "Retomando la búsqueda…" else "Buscando a Miku y Teto…")
             .setContentText(
                 state.progress?.let { p ->
                     if (p.total > 0) {

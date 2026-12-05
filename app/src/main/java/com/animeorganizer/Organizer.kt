@@ -7,6 +7,7 @@ import androidx.activity.result.IntentSenderRequest
 import com.animeorganizer.data.AppSettings
 import com.animeorganizer.data.Candidate
 import com.animeorganizer.data.Confidence
+import com.animeorganizer.data.CrashGuard
 import com.animeorganizer.data.DuplicateKind
 import com.animeorganizer.data.Fingerprint
 import com.animeorganizer.data.FolderInfo
@@ -60,6 +61,16 @@ data class UiState(
     val moveReport: MoveReport? = null,
     val canUndo: Boolean = false,
     val message: String? = null,
+    /** Aviso de que la búsqueda anterior se cortó, con el motivo. */
+    val notice: String? = null,
+    /** Detalle técnico del corte, para informar el problema. */
+    val noticeDetails: String? = null,
+    /** Se va a retomar sola una búsqueda interrumpida cuando cargue el modelo. */
+    val resuming: Boolean = false,
+    /** Imágenes por vez que usa la IA de verdad (según ajuste, memoria y cortes previos). */
+    val batch: Int = 1,
+    /** Máximo de imágenes por vez que admite la memoria de este celular. */
+    val batchLimit: Int = 10,
 ) {
     val selectedCandidates: List<Candidate>
         get() = candidates.filter { it.uri in selected }
@@ -87,6 +98,7 @@ class Organizer(private val app: Application) {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var tagger: Tagger? = null
+    private val guard = CrashGuard(app)
     private var scanJob: Job? = null
     private var rebuildJob: Job? = null
 
@@ -108,7 +120,60 @@ class Organizer(private val app: Application) {
     private var lastMoved: List<MovedImage> = emptyList()
 
     init {
+        _state.update { it.copy(batchLimit = memoryBatchLimit()) }
+        recoverFromInterruption()
         loadModel()
+    }
+
+    /**
+     * Si la búsqueda anterior se cortó porque la app se cerró, se ajusta para que no
+     * vuelva a pasar (menos imágenes por vez, otro motor de IA) y se retoma sola.
+     */
+    private fun recoverFromInterruption() {
+        val cut = guard.check() ?: return
+        guard.recordFailure()
+        val failures = guard.consecutiveFailures
+        if (cut.lowMemory) {
+            val current = guard.batchCap.takeIf { it > 0 } ?: _state.value.settings.batchSize
+            guard.batchCap = (current / 2).coerceAtLeast(1)
+        }
+        if (cut.nativeCrash) {
+            val used = app.getSharedPreferences("engine", Application.MODE_PRIVATE).getString("backend", null)
+            if (used != null && used != "CPU") guard.bannedBackends = guard.bannedBackends + used
+        }
+        val resume = failures <= MAX_AUTO_RESUMES && MediaRepository.canRead(app)
+        _state.update {
+            it.copy(
+                resuming = resume,
+                notice = "La búsqueda anterior se cortó: ${cut.reason}. " + if (resume) {
+                    "Se retoma sola desde donde quedó" +
+                        (if (cut.lowMemory) ", con menos imágenes por vez." else ".")
+                } else {
+                    "Se cortó varias veces seguidas; probá con menos imágenes por vez y tocá Escanear."
+                },
+                noticeDetails = cut.details.ifBlank { null },
+            )
+        }
+    }
+
+    fun dismissNotice() = _state.update { it.copy(notice = null, noticeDetails = null) }
+
+    /** Celulares con poca memoria analizan menos imágenes por vez. */
+    private fun memoryBatchLimit(): Int {
+        val info = android.app.ActivityManager.MemoryInfo()
+        app.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(info)
+        val gb = info.totalMem / (1024.0 * 1024 * 1024)
+        return when {
+            gb >= 7.0 -> 10
+            gb >= 5.0 -> 5
+            gb >= 3.5 -> 2
+            else -> 1
+        }
+    }
+
+    private fun wantedBatch(settings: AppSettings = _state.value.settings): Int {
+        val cap = guard.batchCap.takeIf { it > 0 } ?: Int.MAX_VALUE
+        return minOf(settings.batchSize, _state.value.batchLimit, cap).coerceAtLeast(1)
     }
 
     fun loadModel() {
@@ -117,16 +182,33 @@ class Organizer(private val app: Application) {
         scope.launch {
             try {
                 val t = withContext(Dispatchers.IO) {
-                    Tagger.load(app) { msg ->
+                    Tagger.load(app, wantedBatch(), guard.bannedBackends) { msg ->
                         _state.update { it.copy(model = ModelStatus.Loading(msg)) }
                     }
                 }
                 tagger = t
-                _state.update { it.copy(model = ModelStatus.Ready, engine = t.backend.label, engineMs = t.msPerImage) }
+                _state.update {
+                    it.copy(model = ModelStatus.Ready, engine = t.backend.label, engineMs = t.msPerImage, batch = t.batch)
+                }
+                if (_state.value.resuming) {
+                    startScan() // Marca "escaneando" antes de soltar "retomando".
+                    _state.update { it.copy(resuming = false) }
+                }
             } catch (e: Throwable) {
-                _state.update { it.copy(model = ModelStatus.Failed(e.message ?: e.javaClass.simpleName)) }
+                _state.update {
+                    it.copy(resuming = false, model = ModelStatus.Failed(e.message ?: e.javaClass.simpleName))
+                }
             }
         }
+    }
+
+    /** Vuelve a cargar el modelo para usar otra cantidad de imágenes por vez. */
+    private fun reloadModel() {
+        if (_state.value.scanning || _state.value.model is ModelStatus.Loading) return
+        if (tagger?.batch == wantedBatch()) return
+        tagger?.close()
+        tagger = null
+        loadModel()
     }
 
     // ---------- Escaneo ----------
@@ -151,12 +233,13 @@ class Organizer(private val app: Application) {
             )
         }
         // Servicio en primer plano: sigue trabajando con el teléfono bloqueado.
-        ScanService.start(app)
+        runCatching { ScanService.start(app) }
+        guard.scanStarted()
         scanJob = scope.launch {
             if (!settings.foldersInitialized) loadFolders()
             val settings = _state.value.settings
             val memory = memoryLoad.await()
-            val engine = ScanEngine(app, t, memory)
+            val engine = ScanEngine(app, t, memory, guard)
             try {
                 val output = engine.run(
                     settings,
@@ -167,11 +250,13 @@ class Organizer(private val app: Application) {
                         _state.update { it.copy(memoryCount = memory.count { e -> e.value.analyzed }) }
                     },
                 )
+                guard.scanEnded()
                 synchronized(lock) { fingerprints = output.fingerprints }
                 _state.update { it.copy(scanning = false, progress = null, summary = output.summary) }
                 rebuild() // Ahora se conocen las huellas de la carpeta de destino.
                 loadFolders()
             } catch (e: CancellationException) {
+                guard.scanEnded()
                 _state.update {
                     it.copy(
                         scanning = false, progress = null,
@@ -180,6 +265,7 @@ class Organizer(private val app: Application) {
                 }
                 throw e
             } catch (e: Throwable) {
+                guard.scanEnded()
                 _state.update { it.copy(scanning = false, progress = null, message = "Error al escanear: ${e.message}") }
             } finally {
                 withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
@@ -292,6 +378,10 @@ class Organizer(private val app: Application) {
         val affectsResults = before.threshold != after.threshold || before.enabled != after.enabled ||
             before.useTraits != after.useTraits || before.showDoubtful != after.showDoubtful
         if (affectsResults && !_state.value.scanning) rebuild()
+        if (before.batchSize != after.batchSize) {
+            guard.batchCap = 0 // El usuario eligió otra cantidad: se vuelve a intentar.
+            reloadModel()
+        }
     }
 
     // ---------- Mover y deshacer ----------
@@ -390,5 +480,7 @@ class Organizer(private val app: Application) {
 
     private companion object {
         const val MAX_MOVE_BATCH = 1000
+        /** Reintentos automáticos seguidos tras cierres inesperados. */
+        const val MAX_AUTO_RESUMES = 3
     }
 }

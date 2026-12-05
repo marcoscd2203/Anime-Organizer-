@@ -18,7 +18,8 @@ class ScanCache(context: Context) {
         val tags: FloatArray,
         /**
          * Fotogramas analizados por la IA. 0 = no se analizó (solo huellas de duplicados);
-         * [FILTERED] = descartada por el filtro de color, sin usar la IA.
+         * [FILTERED] = descartada por el filtro de color, sin usar la IA;
+         * [BROKEN] = dañada (cerró la app al procesarla).
          */
         val frames: Int,
         val cropsDone: Boolean,
@@ -27,9 +28,12 @@ class ScanCache(context: Context) {
     ) {
         val analyzed: Boolean get() = frames > 0
         val filtered: Boolean get() = frames == FILTERED
+        /** La imagen cerró la app al procesarla: no se vuelve a intentar. */
+        val broken: Boolean get() = frames == BROKEN
 
         companion object {
             const val FILTERED = -1
+            const val BROKEN = -2
         }
     }
 

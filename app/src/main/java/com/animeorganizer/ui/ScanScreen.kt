@@ -58,6 +58,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.animeorganizer.Organizer
+import com.animeorganizer.data.AppSettings
 import com.animeorganizer.ModelStatus
 import com.animeorganizer.UiState
 import com.animeorganizer.data.AnimeCharacter
@@ -139,6 +140,22 @@ fun ScanScreen(state: UiState, vm: Organizer, onReview: (ReviewFilter) -> Unit) 
 
         if (state.model !is ModelStatus.Ready) ModelCard(state.model, onRetry = vm::loadModel)
 
+        state.notice?.let { notice ->
+            SectionCard("La app se había cerrado") {
+                Text(notice)
+                state.noticeDetails?.let { details ->
+                    Hint("Si vuelve a pasar, copiá el detalle y pasámelo para corregirlo.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Anime Organizer", details))
+                        }) { Text("Copiar detalle") }
+                        TextButton(onClick = vm::dismissNotice) { Text("Entendido") }
+                    }
+                } ?: TextButton(onClick = vm::dismissNotice) { Text("Entendido") }
+            }
+        }
+
         if (!state.scanning) {
             SectionCard("Modo de búsqueda") {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -151,6 +168,7 @@ fun ScanScreen(state: UiState, vm: Organizer, onReview: (ReviewFilter) -> Unit) 
                     }
                 }
                 Hint(state.settings.searchMode.description)
+                BatchSelector(state, vm)
             }
 
             SectionCard("Segundo plano") {
@@ -416,4 +434,32 @@ private fun ModelCard(status: ModelStatus, onRetry: () -> Unit) {
 @Composable
 fun Hint(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Cuántas imágenes analiza la IA juntas en cada pasada. */
+@Composable
+fun BatchSelector(state: UiState, vm: Organizer) {
+    val options = AppSettings.BATCH_OPTIONS
+    Text("Imágenes por vez", fontWeight = FontWeight.Medium)
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { i, n ->
+            SegmentedButton(
+                selected = state.settings.batchSize == n,
+                onClick = { vm.updateSettings { it.copy(batchSize = n) } },
+                enabled = !state.scanning && n <= state.batchLimit,
+                shape = SegmentedButtonDefaults.itemShape(index = i, count = options.size),
+            ) { Text("$n") }
+        }
+    }
+    Hint(
+        buildString {
+            append("La IA analiza varias imágenes juntas en cada pasada. ")
+            if (state.batch < state.settings.batchSize) {
+                append("Ahora usa ${state.batch} por vez")
+                append(if (state.batchLimit < state.settings.batchSize) " (límite de memoria de este celular)." else " (se redujo tras un cierre por memoria).")
+            } else {
+                append("Más imágenes por vez usa más memoria; si la app se cierra, se reduce sola.")
+            }
+        },
+    )
 }

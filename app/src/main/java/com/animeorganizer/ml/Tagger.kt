@@ -33,7 +33,7 @@ enum class Backend(val label: String) {
 
 /**
  * Reconocimiento multietiqueta con WD v1.4 ConvNext v2 (SmilingWolf) en ONNX Runtime.
- * Entrada: 1×448×448×3, BGR, valores 0–255, imagen centrada sobre fondo blanco.
+ * Entrada: N×448×448×3, BGR, valores 0–255, imagen centrada sobre fondo blanco.
  * Salida: probabilidad (0–1) de cada etiqueta de `selected_tags.csv`.
  */
 class Tagger private constructor(
@@ -46,24 +46,31 @@ class Tagger private constructor(
     val backend: Backend,
     /** Tiempo medido por imagen al elegir el motor. */
     val msPerImage: Long,
+    /** Imágenes que se analizan juntas en una sola pasada del modelo. */
+    val batch: Int,
 ) : Closeable {
 
     private val input: FloatBuffer = ByteBuffer
-        .allocateDirect(size * size * 3 * 4)
+        .allocateDirect(batch * size * size * 3 * 4)
         .order(ByteOrder.nativeOrder())
         .asFloatBuffer()
     private val pixels = IntArray(size * size)
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
     /** Devuelve la probabilidad de cada etiqueta de [TrackedTags.all]. */
-    @Synchronized
-    fun score(source: Bitmap): FloatArray {
-        val out = run(session, env, inputName, source)
-        return FloatArray(outputIndex.size) { i -> outputIndex[i].let { if (it >= 0) out[it] else 0f } }
-    }
+    fun score(source: Bitmap): FloatArray = scoreAll(listOf(source)).first()
 
-    private fun run(session: OrtSession, env: OrtEnvironment, inputName: String, source: Bitmap): FloatArray =
-        infer(session, env, inputName, size, source, input, pixels, paint)
+    /** Analiza varias imágenes, de a [batch] por pasada del modelo. */
+    @Synchronized
+    fun scoreAll(sources: List<Bitmap>): List<FloatArray> {
+        val out = ArrayList<FloatArray>(sources.size)
+        for (chunk in sources.chunked(batch)) {
+            for (raw in infer(session, env, inputName, size, chunk, input, pixels, paint)) {
+                out += FloatArray(outputIndex.size) { i -> outputIndex[i].let { if (it >= 0) raw[it] else 0f } }
+            }
+        }
+        return out
+    }
 
     override fun close() {
         session.close()
@@ -73,13 +80,23 @@ class Tagger private constructor(
         private const val MODEL_ASSET = "model.onnx"
         private const val TAGS_ASSET = "selected_tags.csv"
         private const val PREFS = "engine"
+        /** Nombre del tamaño de lote variable del modelo (ver scripts/quantize_model.py). */
+        private const val BATCH_DIM = "batch"
 
         /**
-         * Carga el modelo incluido en la app. La primera vez (o si cambia el modelo
-         * o el sistema) prueba los motores disponibles y se queda con el más rápido
-         * que da los mismos resultados que el procesador.
+         * Carga el modelo incluido en la app. La primera vez (o si cambia el modelo, el
+         * sistema o las imágenes por vez) prueba los motores disponibles y se queda con
+         * el más rápido que da los mismos resultados que el procesador.
+         *
+         * Con [maxBatch] = 1 el lote queda fijo en 1, lo que permite usar el acelerador
+         * (NNAPI). Con más de 1 el lote es variable y se usa el procesador.
          */
-        fun load(context: Context, onStatus: (String) -> Unit = {}): Tagger {
+        fun load(
+            context: Context,
+            maxBatch: Int,
+            banned: Set<String> = emptySet(),
+            onStatus: (String) -> Unit = {},
+        ): Tagger {
             onStatus("Preparando el modelo…")
             val modelFile = ensureModelFile(context)
             val tags = readTags(context)
@@ -90,17 +107,21 @@ class Tagger private constructor(
             val position = tags.withIndex().associate { it.value to it.index }
             val outputIndex = TrackedTags.all.map { position[it] ?: -1 }.toIntArray()
             val env = OrtEnvironment.getEnvironment()
+            val wanted = maxBatch.coerceAtLeast(1)
+            val candidates = Backend.entries.filter { it.name !in banned && (wanted == 1 || it != Backend.NNAPI) }
+                .ifEmpty { listOf(Backend.CPU) }
 
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val key = "${modelFile.length()}|${Build.FINGERPRINT}|2"
+            val key = "${modelFile.length()}|${Build.FINGERPRINT}|3|$wanted|${banned.sorted()}"
             val saved = prefs.getString("backend", null)
                 ?.takeIf { prefs.getString("key", null) == key }
                 ?.let { runCatching { Backend.valueOf(it) }.getOrNull() }
+                ?.takeIf { it in candidates }
 
             if (saved != null) {
-                val session = runCatching { createSession(env, modelFile, saved) }.getOrNull()
+                val session = runCatching { createSession(env, modelFile, saved, wanted) }.getOrNull()
                 if (session != null) {
-                    return build(env, session, outputIndex, saved, prefs.getLong("ms", 0))
+                    return build(env, session, outputIndex, saved, prefs.getLong("ms", 0), wanted)
                 }
             }
 
@@ -108,19 +129,22 @@ class Tagger private constructor(
             val probe = probeImage()
             var reference: FloatArray? = null
             var best: Triple<Backend, OrtSession, Long>? = null
-            for (backend in Backend.entries) {
+            for (backend in candidates) {
                 onStatus("Buscando el motor más rápido para tu celular: ${backend.label}…")
-                val session = runCatching { createSession(env, modelFile, backend) }.getOrNull() ?: continue
+                val session = runCatching { createSession(env, modelFile, backend, wanted) }.getOrNull() ?: continue
                 try {
                     val name = session.inputNames.first()
                     val size = inputSize(session, name)
-                    val buf = ByteBuffer.allocateDirect(size * size * 12).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                    val n = effectiveBatch(session, name, wanted)
+                    val timed = List(minOf(n, 4)) { probe }
+                    val buf = ByteBuffer.allocateDirect(timed.size * size * size * 12)
+                        .order(ByteOrder.nativeOrder()).asFloatBuffer()
                     val px = IntArray(size * size)
                     val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-                    val first = infer(session, env, name, size, probe, buf, px, paint) // calentamiento
+                    val first = infer(session, env, name, size, listOf(probe), buf, px, paint).first() // calentamiento
                     val t0 = SystemClock.elapsedRealtime()
-                    repeat(2) { infer(session, env, name, size, probe, buf, px, paint) }
-                    val ms = (SystemClock.elapsedRealtime() - t0) / 2
+                    infer(session, env, name, size, timed, buf, px, paint)
+                    val ms = (SystemClock.elapsedRealtime() - t0) / timed.size
 
                     val ref = reference
                     val consistent = if (ref == null) {
@@ -143,12 +167,17 @@ class Tagger private constructor(
             val chosen = best ?: throw IOException("Ningún motor pudo ejecutar el modelo")
             prefs.edit().putString("backend", chosen.first.name).putString("key", key)
                 .putLong("ms", chosen.third).apply()
-            return build(env, chosen.second, outputIndex, chosen.first, chosen.third)
+            return build(env, chosen.second, outputIndex, chosen.first, chosen.third, wanted)
         }
 
-        private fun build(env: OrtEnvironment, session: OrtSession, outputIndex: IntArray, backend: Backend, ms: Long): Tagger {
+        private fun build(
+            env: OrtEnvironment, session: OrtSession, outputIndex: IntArray, backend: Backend, ms: Long, wanted: Int,
+        ): Tagger {
             val name = session.inputNames.first()
-            return Tagger(env, session, name, inputSize(session, name), outputIndex, backend, ms)
+            return Tagger(
+                env, session, name, inputSize(session, name), outputIndex, backend, ms,
+                effectiveBatch(session, name, wanted),
+            )
         }
 
         private fun inputSize(session: OrtSession, name: String): Int {
@@ -156,10 +185,18 @@ class Tagger private constructor(
             return shape.getOrNull(1)?.toInt()?.takeIf { it > 0 } ?: 448
         }
 
-        private fun createSession(env: OrtEnvironment, model: File, backend: Backend): OrtSession {
+        /** Un modelo con lote fijo en 1 (versiones viejas) solo admite de a una imagen. */
+        private fun effectiveBatch(session: OrtSession, name: String, wanted: Int): Int {
+            val first = (session.inputInfo.getValue(name).info as TensorInfo).shape.firstOrNull() ?: 1L
+            return if (first > 0) first.toInt().coerceAtMost(wanted) else wanted
+        }
+
+        private fun createSession(env: OrtEnvironment, model: File, backend: Backend, batch: Int): OrtSession {
             val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
             return OrtSession.SessionOptions().use { options ->
                 options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                // De a una imagen: tamaño fijo, que el acelerador necesita.
+                if (batch == 1) runCatching { options.addFreeDimensionOverrideByName(BATCH_DIM, 1) }
                 when (backend) {
                     Backend.CPU -> options.setIntraOpNumThreads(threads)
                     Backend.XNNPACK -> {
@@ -177,40 +214,47 @@ class Tagger private constructor(
             }
         }
 
-        /** Preprocesa e infiere. Devuelve la salida completa del modelo. */
+        /**
+         * Preprocesa e infiere un lote. Devuelve la salida completa del modelo por imagen.
+         * [input] debe tener lugar para todas las imágenes de [sources].
+         */
         private fun infer(
             session: OrtSession,
             env: OrtEnvironment,
             inputName: String,
             n: Int,
-            source: Bitmap,
+            sources: List<Bitmap>,
             input: FloatBuffer,
             pixels: IntArray,
             paint: Paint,
-        ): FloatArray {
-            val square = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
-            val scale = n.toFloat() / max(source.width, source.height)
-            val w = source.width * scale
-            val h = source.height * scale
-            Canvas(square).apply {
-                drawColor(Color.WHITE)
-                drawBitmap(source, null, RectF((n - w) / 2, (n - h) / 2, (n + w) / 2, (n + h) / 2), paint)
-            }
-            square.getPixels(pixels, 0, n, 0, 0, n, n)
-            square.recycle()
-
+        ): List<FloatArray> {
             input.clear()
-            for (p in pixels) {
-                input.put((p and 0xFF).toFloat()) // azul
-                input.put((p shr 8 and 0xFF).toFloat()) // verde
-                input.put((p shr 16 and 0xFF).toFloat()) // rojo
+            val square = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(square)
+                for (source in sources) {
+                    val scale = n.toFloat() / max(source.width, source.height)
+                    val w = source.width * scale
+                    val h = source.height * scale
+                    canvas.drawColor(Color.WHITE)
+                    canvas.drawBitmap(source, null, RectF((n - w) / 2, (n - h) / 2, (n + w) / 2, (n + h) / 2), paint)
+                    square.getPixels(pixels, 0, n, 0, 0, n, n)
+                    for (p in pixels) {
+                        input.put((p and 0xFF).toFloat()) // azul
+                        input.put((p shr 8 and 0xFF).toFloat()) // verde
+                        input.put((p shr 16 and 0xFF).toFloat()) // rojo
+                    }
+                }
+            } finally {
+                square.recycle()
             }
-            input.rewind()
+            input.flip()
 
-            OnnxTensor.createTensor(env, input, longArrayOf(1, n.toLong(), n.toLong(), 3)).use { tensor ->
+            val shape = longArrayOf(sources.size.toLong(), n.toLong(), n.toLong(), 3)
+            OnnxTensor.createTensor(env, input, shape).use { tensor ->
                 session.run(mapOf(inputName to tensor)).use { result ->
                     @Suppress("UNCHECKED_CAST")
-                    return (result[0].value as Array<FloatArray>)[0]
+                    return (result[0].value as Array<FloatArray>).toList()
                 }
             }
         }

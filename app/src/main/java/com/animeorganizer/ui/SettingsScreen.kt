@@ -110,6 +110,7 @@ fun SettingsScreen(state: UiState, vm: Organizer) {
                 }
             }
             Hint(s.searchMode.description)
+            BatchSelector(state, vm)
             state.engine?.let { engine ->
                 Text("Motor de IA: $engine", fontWeight = FontWeight.Medium)
                 Hint(
@@ -128,7 +129,7 @@ fun SettingsScreen(state: UiState, vm: Organizer) {
         }
 
         SectionCard("Acerca de") {
-            Text("Anime Organizer 0.8")
+            Text("Anime Organizer 0.9")
             Hint(
                 "IA: WD v1.4 ConvNext v2 (SmilingWolf, Apache-2.0), comprimida al compilar, con ONNX Runtime. Todo el análisis ocurre en " +
                     "el teléfono: la app no tiene permiso de Internet y ninguna imagen sale del dispositivo.",

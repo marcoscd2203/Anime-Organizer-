@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
 import com.animeorganizer.data.AppSettings
+import com.animeorganizer.data.CrashGuard
 import com.animeorganizer.data.Fingerprint
 import com.animeorganizer.data.ImageResult
 import com.animeorganizer.data.MediaImage
@@ -32,13 +33,14 @@ import kotlin.math.max
  *  - Un filtro de color descarta en milisegundos las imágenes sin los colores
  *    de los personajes, sin usar la IA.
  *  - Se usan las miniaturas del sistema en lugar de abrir cada foto completa.
- *  - Mientras la IA analiza una imagen, otros hilos ya preparan las siguientes.
+ *  - Mientras la IA analiza un lote de imágenes, otros hilos ya preparan las siguientes.
  *  - Recortes y fotogramas extra solo cuando una imagen queda cerca de coincidir.
  */
 class ScanEngine(
     private val context: Context,
     private val tagger: Tagger,
     private val memory: MutableMap<String, ScanCache.Entry>,
+    private val guard: CrashGuard,
 ) {
     class Output(val summary: ScanSummary, val fingerprints: List<Fingerprint>)
 
@@ -98,8 +100,15 @@ class ScanEngine(
             }
         }
 
-        // 2. Preparación en paralelo + análisis con la IA.
-        val queue = Channel<Prepared>(capacity = QUEUE_SIZE)
+        // 2. Preparación en paralelo + análisis con la IA, de a varias imágenes por vez.
+        // Las imágenes que se estaban procesando cuando la app se cerró van al final, de a una.
+        guard.broken?.let { key ->
+            memory[key] = ScanCache.Entry(FloatArray(TrackedTags.all.size), ScanCache.Entry.BROKEN, false, 0L, null)
+        }
+        val suspects = guard.suspects
+        val (later, main) = toScan.partition { it.cacheKey in suspects }
+        val batch = tagger.batch
+        val queue = Channel<Prepared>(capacity = QUEUE_SIZE + batch * 2)
         val next = AtomicInteger(0)
         var done = 0
         var fromMemory = 0
@@ -108,15 +117,86 @@ class ScanEngine(
         var errors = 0
         var sinceCheckpoint = 0
         var lastCheckpoint = SystemClock.elapsedRealtime()
+        var lastProgress = 0L
         val scanStart = SystemClock.elapsedRealtime()
+
+        fun afterItems() {
+            val now = SystemClock.elapsedRealtime()
+            // Guardado frecuente: si Android cierra la app, no se pierde lo analizado.
+            if (sinceCheckpoint > 0 &&
+                (sinceCheckpoint >= CHECKPOINT_EVERY || now - lastCheckpoint >= CHECKPOINT_MS)
+            ) {
+                sinceCheckpoint = 0
+                lastCheckpoint = now
+                onCheckpoint()
+            }
+            if (now - lastProgress >= PROGRESS_MS || done == toScan.size) {
+                lastProgress = now
+                val seconds = (now - scanStart) / 1000f
+                val rate = if (seconds > 1f) done / seconds else null
+                onProgress(
+                    ScanProgress(
+                        phase = "Analizando imágenes",
+                        done = done,
+                        total = toScan.size,
+                        etaSeconds = rate?.let { ((toScan.size - done) / it).toLong() },
+                        perSecond = rate,
+                        analyzedByAi = analyzedByAi,
+                        skippedByFilter = filtered,
+                    ),
+                )
+            }
+        }
+
+        fun handle(item: Prepared) {
+            when (item) {
+                is Prepared.FromMemory -> {
+                    fromMemory++
+                    emit(item.image, item.entry, onResult)
+                }
+                is Prepared.Filtered -> {
+                    filtered++
+                    sinceCheckpoint++ // El filtro también se recuerda.
+                }
+                is Prepared.Failed -> errors++
+                is Prepared.ToAnalyze -> error("se analiza en lote")
+            }
+            done++
+        }
+
+        /** Analiza un lote y registra los resultados. */
+        fun flush(pending: MutableList<Prepared.ToAnalyze>, alone: Boolean = false) {
+            if (pending.isEmpty()) return
+            val keys = pending.map { it.image.cacheKey }
+            guard.begin(keys, alone)
+            try {
+                val entries = analyzeBatch(pending, settings)
+                pending.forEachIndexed { i, item ->
+                    val entry = entries[i]
+                    if (entry == null) {
+                        errors++ // Archivo dañado, sin permiso o demasiado grande.
+                    } else {
+                        memory[item.image.cacheKey] = entry
+                        analyzedByAi++
+                        sinceCheckpoint++
+                        emit(item.image, entry, onResult)
+                    }
+                    done++
+                }
+            } finally {
+                guard.end(keys)
+                pending.forEach { item -> item.frames.forEach { it.recycle() } }
+                pending.clear()
+            }
+        }
 
         coroutineScope {
             val workers = List(PREP_WORKERS) {
                 launch(Dispatchers.IO) {
                     while (true) {
                         val i = next.getAndIncrement()
-                        if (i >= toScan.size) break
-                        queue.send(prepare(toScan[i], settings))
+                        if (i >= main.size) break
+                        queue.send(prepare(main[i], settings))
                     }
                 }
             }
@@ -125,62 +205,36 @@ class ScanEngine(
                 queue.close()
             }
 
-            for (item in queue) {
-                ensureActive()
-                try {
-                    when (item) {
-                        is Prepared.FromMemory -> {
-                            fromMemory++
-                            emit(item.image, item.entry, onResult)
-                        }
-                        is Prepared.Filtered -> {
-                            filtered++
-                            sinceCheckpoint++ // El filtro también se recuerda.
-                        }
-                        is Prepared.Failed -> errors++
-                        is Prepared.ToAnalyze -> {
-                            val entry = try {
-                                analyze(item, settings)
-                            } finally {
-                                item.frames.forEach { it.recycle() }
-                            }
-                            memory[item.image.cacheKey] = entry
-                            analyzedByAi++
-                            emit(item.image, entry, onResult)
-                            sinceCheckpoint++
-                        }
+            val pending = ArrayList<Prepared.ToAnalyze>(batch)
+            try {
+                for (item in queue) {
+                    ensureActive()
+                    if (item is Prepared.ToAnalyze) {
+                        pending += item
+                        if (pending.size >= batch) flush(pending) // El último lote, incompleto, al final.
+                    } else {
+                        handle(item)
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    errors++ // Archivo dañado, sin permiso o demasiado grande.
+                    afterItems()
                 }
-                done++
-                // Guardado frecuente: si Android cierra la app, no se pierde lo analizado.
-                val now = SystemClock.elapsedRealtime()
-                if (sinceCheckpoint > 0 &&
-                    (sinceCheckpoint >= CHECKPOINT_EVERY || now - lastCheckpoint >= CHECKPOINT_MS)
-                ) {
-                    sinceCheckpoint = 0
-                    lastCheckpoint = now
-                    onCheckpoint()
-                }
-                if (done % PROGRESS_EVERY == 0 || done == toScan.size) {
-                    val seconds = (SystemClock.elapsedRealtime() - scanStart) / 1000f
-                    val rate = if (seconds > 1f) done / seconds else null
-                    onProgress(
-                        ScanProgress(
-                            phase = "Analizando imágenes",
-                            done = done,
-                            total = toScan.size,
-                            etaSeconds = rate?.let { ((toScan.size - done) / it).toLong() },
-                            perSecond = rate,
-                            analyzedByAi = analyzedByAi,
-                            skippedByFilter = filtered,
-                        ),
-                    )
+                flush(pending)
+                afterItems()
+            } finally {
+                pending.forEach { item -> item.frames.forEach { it.recycle() } }
+                // Si se cancela, se liberan las imágenes que quedaron preparadas.
+                while (true) {
+                    val left = queue.tryReceive().getOrNull() ?: break
+                    if (left is Prepared.ToAnalyze) left.frames.forEach { it.recycle() }
                 }
             }
+        }
+
+        // 3. Las sospechosas de cerrar la app, de a una: si vuelve a pasar, se marca solo esa.
+        for (image in later) {
+            ensureActive()
+            val item = prepare(image, settings, alone = true)
+            if (item is Prepared.ToAnalyze) flush(mutableListOf(item), alone = true) else handle(item)
+            afterItems()
         }
 
         Output(
@@ -203,15 +257,28 @@ class ScanEngine(
     }
 
     /** Se ejecuta en los hilos de preparación: todo lo que no es la IA. */
-    private fun prepare(image: MediaImage, settings: AppSettings): Prepared {
+    private fun prepare(image: MediaImage, settings: AppSettings, alone: Boolean = false): Prepared {
+        val mode = settings.searchMode
+        val key = image.cacheKey
+        val cached = memory[key]
+        if (cached != null && cached.analyzed && !needsMore(cached, settings)) {
+            return Prepared.FromMemory(image, cached)
+        }
+        if (cached != null && cached.filtered && mode.colorFilter) return Prepared.Filtered(image)
+        if (cached != null && cached.broken) return Prepared.Failed(image)
+        // Se anota la imagen mientras se decodifica: si cierra la app, se sabe cuál fue.
+        guard.begin(listOf(key), alone)
+        try {
+            return decodeAndFilter(image, settings, cached)
+        } finally {
+            guard.end(listOf(key))
+        }
+    }
+
+    private fun decodeAndFilter(image: MediaImage, settings: AppSettings, cached: ScanCache.Entry?): Prepared {
         val mode = settings.searchMode
         val key = image.cacheKey
         try {
-            val cached = memory[key]
-            if (cached != null && cached.analyzed && !needsMore(cached, settings)) {
-                return Prepared.FromMemory(image, cached)
-            }
-            if (cached != null && cached.filtered && mode.colorFilter) return Prepared.Filtered(image)
 
             val resolver = context.contentResolver
             val preview = ImageTools.loadPreview(resolver, image.uri, previewSide(mode))
@@ -259,14 +326,33 @@ class ScanEngine(
         return EvidenceEngine.nearMiss(evidence, settings, mode.nearMissFloor)
     }
 
-    /** Se ejecuta en el hilo de la IA. */
-    private fun analyze(item: Prepared.ToAnalyze, settings: AppSettings): ScanCache.Entry {
+    /**
+     * Se ejecuta en el hilo de la IA. Las imágenes nuevas se analizan todas juntas en
+     * una pasada; los fotogramas extra y recortes, solo para las que quedaron cerca.
+     * Devuelve null para las imágenes que no se pudieron analizar.
+     */
+    private fun analyzeBatch(items: List<Prepared.ToAnalyze>, settings: AppSettings): List<ScanCache.Entry?> {
+        val fresh = items.filter { it.previous == null }
+        val firsts: Map<Prepared.ToAnalyze, FloatArray> = try {
+            fresh.zip(tagger.scoreAll(fresh.map { it.frames.first() })).toMap()
+        } catch (e: Throwable) {
+            emptyMap() // Si falla el lote completo, se prueba de a una.
+        }
+        return items.map { item ->
+            try {
+                analyze(item, settings, firsts[item])
+            } catch (e: Throwable) {
+                null
+            }
+        }
+    }
+
+    private fun analyze(item: Prepared.ToAnalyze, settings: AppSettings, first: FloatArray?): ScanCache.Entry {
         val mode = settings.searchMode
         val previous = item.previous
         val frames = item.frames
         val tags = previous?.tags?.copyOf() ?: FloatArray(TrackedTags.all.size)
-        fun absorb(bitmap: Bitmap) {
-            val r = tagger.score(bitmap)
+        fun merge(r: FloatArray) {
             for (k in tags.indices) tags[k] = max(tags[k], r[k])
         }
         fun bestScore(): Float =
@@ -274,14 +360,14 @@ class ScanEngine(
 
         var analyzed = previous?.frames ?: 0
         if (previous == null) {
-            absorb(frames.first())
+            merge(first ?: tagger.score(frames.first()))
             analyzed = 1
             // Más fotogramas del GIF solo si hay indicios (en modo exhaustivo, siempre).
             for (k in 1 until frames.size) {
                 val score = bestScore()
                 if (score >= settings.threshold) break
                 if (mode != SearchMode.THOROUGH && score < mode.nearMissFloor) break
-                absorb(frames[k])
+                merge(tagger.score(frames[k]))
                 analyzed++
             }
         }
@@ -291,13 +377,11 @@ class ScanEngine(
             val evidence = EvidenceEngine.evaluateAll(tags, settings.useTraits)
             if (EvidenceEngine.nearMiss(evidence, settings, mode.nearMissFloor)) {
                 cropsDone = true
-                for (crop in ImageTools.crops(frames.first(), mode.crops)) {
-                    try {
-                        absorb(crop)
-                    } finally {
-                        crop.recycle()
-                    }
-                    if (bestScore() >= settings.threshold) break
+                val crops = ImageTools.crops(frames.first(), mode.crops)
+                try {
+                    tagger.scoreAll(crops).forEach(::merge) // Todos los recortes juntos.
+                } finally {
+                    crops.forEach { it.recycle() }
                 }
             }
         }
@@ -326,6 +410,6 @@ class ScanEngine(
         const val SHA_FLOOR = 0.2f
         const val CHECKPOINT_EVERY = 100
         const val CHECKPOINT_MS = 30_000L
-        const val PROGRESS_EVERY = 5
+        const val PROGRESS_MS = 500L
     }
 }

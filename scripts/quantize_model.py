@@ -269,18 +269,39 @@ def main():
 
 def fix_batch_size(src, dst):
     """
-    La app analiza de a una imagen: fijar el lote en 1 permite que el acelerador
-    del celular (NNAPI) ejecute el modelo, ya que no admite tamaños variables.
+    Deja el tamaño de lote variable con el nombre "batch": la app lo fija en 1 al
+    analizar de a una imagen (así puede usar el acelerador NNAPI) o lo deja libre
+    para analizar varias imágenes por pasada.
     """
     model = onnx.load(src)
     for value in list(model.graph.input) + list(model.graph.output):
         dims = value.type.tensor_type.shape.dim
-        if len(dims) > 0 and not dims[0].HasField("dim_value"):
-            dims[0].ClearField("dim_param")
-            dims[0].dim_value = 1
+        if len(dims) > 0:
+            dims[0].ClearField("dim_value")
+            dims[0].dim_param = "batch"
+    # Las formas intermedias guardadas pueden nombrar el lote de otra manera.
+    del model.graph.value_info[:]
     onnx.save(model, dst)
     sess = ort.InferenceSession(dst, providers=["CPUExecutionProvider"])
     print(f"Entrada final: {sess.get_inputs()[0].shape}, salida: {sess.get_outputs()[0].shape}")
+    report_batch_speed(dst)
+
+
+def report_batch_speed(path):
+    """Informe (no bloquea): tiempo por imagen según cuántas se analizan juntas."""
+    import time
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 4
+    sess = ort.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
+    inp = sess.get_inputs()[0]
+    size = inp.shape[1] if isinstance(inp.shape[1], int) else 448
+    for n in (1, 5, 10):
+        x = np.random.default_rng(0).uniform(0, 255, (n, size, size, 3)).astype(np.float32)
+        sess.run(None, {inp.name: x})
+        t = time.perf_counter()
+        sess.run(None, {inp.name: x})
+        ms = (time.perf_counter() - t) * 1000 / n
+        print(f"Lote de {n}: {ms:.0f} ms por imagen")
 
 
 if __name__ == "__main__":
