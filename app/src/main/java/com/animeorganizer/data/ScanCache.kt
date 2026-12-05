@@ -77,6 +77,6 @@ class ScanCache(context: Context) {
     }
 
     private companion object {
-        const val VERSION = 2 // 2: modelo INT8
+        const val VERSION = 3 // cambia con el modelo comprimido
     }
 }

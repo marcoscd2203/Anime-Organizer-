@@ -65,8 +65,9 @@ app/src/main/java/com/animeorganizer/
 
 ## Limitaciones conocidas
 
-- El modelo se comprime a INT8 al compilar (`scripts/quantize_model.py`), solo si responde casi
-  igual que el original con imágenes de prueba; si no, se usa el original. La APK incluye solo
+- El modelo se comprime al compilar (`scripts/quantize_model.py`): se prueban INT8 dinámico,
+  pesos INT8 y pesos FP16, y se elige el más chico que responde casi igual que el original con
+  imágenes de prueba y no es más lento; si ninguno pasa, se usa el original. La APK incluye solo
   procesadores ARM (celulares), no x86 (emuladores).
 - La primera vez, el modelo se copia al almacenamiento interno (ocupa lo mismo otra vez).
 - Un análisis tarda aproximadamente 1–3 segundos por imagen en el procesador del teléfono.
