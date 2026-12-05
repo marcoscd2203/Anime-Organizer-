@@ -1,5 +1,14 @@
 package com.animeorganizer.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -67,7 +76,7 @@ fun ImageViewer(
                 val image = rememberFullImage(items[page].uri)
                 Box(Modifier.fillMaxSize().padding(bottom = 200.dp), contentAlignment = Alignment.Center) {
                     if (image != null) {
-                        Image(image, items[page].image.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                        ZoomableImage(image, items[page].image.name)
                     } else {
                         CircularProgressIndicator(color = Color.White)
                     }
@@ -110,7 +119,10 @@ fun ImageViewer(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Hint(c.image.relativePath.trimEnd('/') + " · " + c.confidence.title.dropLast(1).lowercase())
+                    Hint(
+                        c.image.relativePath.trimEnd('/') + " · " + c.confidence.title.dropLast(1).lowercase() +
+                            " · doble toque para ampliar",
+                    )
                     AnimeCharacter.entries.forEach { ch -> ScoreBar(ch, c.evidence(ch), threshold) }
                     val byTraits = AnimeCharacter.entries.filter { c.evidence(it).viaTraits && c.score(it) >= threshold }
                     if (byTraits.isNotEmpty()) {
@@ -136,4 +148,29 @@ fun ImageViewer(
             }
         }
     }
+}
+
+/** Imagen con zoom: doble toque amplía en el punto tocado y vuelve al tamaño normal. */
+@Composable
+fun ZoomableImage(image: androidx.compose.ui.graphics.ImageBitmap, description: String?) {
+    var zoomed by remember { mutableStateOf(false) }
+    var origin by remember { mutableStateOf(TransformOrigin.Center) }
+    val scale by animateFloatAsState(if (zoomed) 2.5f else 1f, label = "zoom")
+    Image(
+        image, description,
+        Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectTapGestures(onDoubleTap = { o ->
+                    origin = TransformOrigin(o.x / size.width, o.y / size.height)
+                    zoomed = !zoomed
+                })
+            }
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = origin
+            },
+        contentScale = ContentScale.Fit,
+    )
 }

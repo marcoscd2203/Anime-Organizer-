@@ -1,5 +1,12 @@
 package com.animeorganizer.ui
 
+import androidx.compose.material.icons.filled.FolderSpecial
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ButtonDefaults
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,7 +28,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -108,6 +114,22 @@ fun ReviewScreen(
             .sortedWith(compareBy<Candidate> { it.confidence.ordinal }.thenByDescending { best(it) })
     }
     val sections = remember(visible) { visible.groupBy { it.confidence } }
+    val counts = remember(state.candidates, threshold) {
+        ReviewFilter.entries.associateWith { f ->
+            state.candidates.count { c ->
+                val miku = c.score(AnimeCharacter.MIKU) >= threshold
+                val teto = c.score(AnimeCharacter.TETO) >= threshold
+                when (f) {
+                    ReviewFilter.ALL -> true
+                    ReviewFilter.MIKU -> miku
+                    ReviewFilter.TETO -> teto
+                    ReviewFilter.BOTH -> miku && teto
+                    ReviewFilter.DUPLICATES -> c.duplicate != DuplicateKind.NONE
+                }
+            }
+        }
+    }
+    val tick = rememberTick()
     var viewerStart by rememberSaveable { mutableStateOf<Int?>(null) }
     val trashLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         vm.onWriteResult(it.resultCode == Activity.RESULT_OK)
@@ -123,7 +145,18 @@ fun ReviewScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 ReviewFilter.entries.forEach { f ->
-                    FilterChip(selected = filter == f, onClick = { onFilter(f) }, label = { Text(f.label) })
+                    val dot = when (f) {
+                        ReviewFilter.MIKU -> AnimeCharacter.MIKU
+                        ReviewFilter.TETO -> AnimeCharacter.TETO
+                        else -> null
+                    }
+                    val icon: (@Composable () -> Unit)? = dot?.let { ch -> @Composable { CharacterDot(ch, 8) } }
+                    FilterChip(
+                        selected = filter == f,
+                        onClick = { onFilter(f) },
+                        label = { Text("${f.label} · ${(counts[f] ?: 0).grouped()}") },
+                        leadingIcon = icon,
+                    )
                 }
             }
             LazyVerticalGrid(
@@ -157,7 +190,10 @@ fun ReviewScreen(
                             c,
                             selected = c.uri in state.selected,
                             threshold = threshold,
-                            onToggle = { vm.toggle(c.uri) },
+                            onToggle = {
+                                tick()
+                                vm.toggle(c.uri)
+                            },
                             onOpen = { viewerStart = visible.indexOf(c) },
                         )
                     }
@@ -181,11 +217,17 @@ fun ReviewScreen(
             ) {
                 Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${selectedCount.grouped()} marcadas", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                    TextButton(
-                        onClick = { vm.prepareTrash()?.let { trashLauncher.launch(it) } },
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.inverseOnSurface),
-                    ) { Text("Eliminar") }
-                    Button(onClick = onOrganize) { Text("Organizar") }
+                    IconButton(onClick = { vm.select(visible, false) }) {
+                        Icon(Icons.Outlined.Close, "Desmarcar todo", tint = MaterialTheme.colorScheme.inverseOnSurface)
+                    }
+                    IconButton(onClick = { vm.prepareTrash()?.let { trashLauncher.launch(it) } }) {
+                        Icon(Icons.Outlined.Delete, "Enviar a la papelera", tint = MaterialTheme.colorScheme.inverseOnSurface)
+                    }
+                    Button(onClick = onOrganize) {
+                        Icon(Icons.Filled.FolderSpecial, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Organizar")
+                    }
                 }
             }
         }
@@ -236,15 +278,18 @@ private fun CandidateCard(
 ) {
     Card(
         onClick = onOpen,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(3.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(
+            if (selected) 3.dp else 1.dp,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        ),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Box {
             Thumbnail(
                 c.uri, c.image.name,
                 Modifier.fillMaxWidth().aspectRatio(1f),
-                alpha = if (selected) 1f else 0.6f,
+                alpha = if (selected) 1f else 0.82f,
             )
             // Casilla para marcar sin abrir el visor
             Surface(

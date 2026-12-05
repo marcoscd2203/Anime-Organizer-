@@ -1,5 +1,12 @@
 package com.animeorganizer.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,7 +50,7 @@ fun SettingsScreen(state: UiState, vm: Organizer) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        SectionCard("Sensibilidad") {
+        SectionCard("Sensibilidad", icon = Icons.Outlined.Tune) {
             Text("Confianza mínima: ${(s.threshold * 100).roundToInt()} %", fontWeight = FontWeight.Medium)
             Slider(
                 value = s.threshold,
@@ -64,7 +71,7 @@ fun SettingsScreen(state: UiState, vm: Organizer) {
             Hint("Más bajo: encuentra más, con más errores. Más alto: solo imágenes muy claras. Recomendado: 50–70 %.")
         }
 
-        SectionCard("Personajes") {
+        SectionCard("Personajes", icon = Icons.Outlined.Face) {
             AnimeCharacter.entries.forEach { c ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CharacterDot(c, 12)
@@ -83,7 +90,7 @@ fun SettingsScreen(state: UiState, vm: Organizer) {
             }
         }
 
-        SectionCard("Reconocimiento inteligente") {
+        SectionCard("Reconocimiento inteligente", icon = Icons.Outlined.AutoAwesome) {
             SwitchRow(
                 title = "Reconocer por rasgos",
                 description = "Encuentra fan art, chibi y 3D aunque la IA no identifique al personaje por su nombre. " +
@@ -99,7 +106,7 @@ fun SettingsScreen(state: UiState, vm: Organizer) {
             )
         }
 
-        SectionCard("Velocidad") {
+        SectionCard("Velocidad", icon = Icons.Outlined.Speed) {
             Text("Modo de búsqueda", fontWeight = FontWeight.Medium)
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 SearchMode.entries.forEachIndexed { i, mode ->
@@ -121,15 +128,19 @@ fun SettingsScreen(state: UiState, vm: Organizer) {
             }
         }
 
-        SectionCard("Memoria de escaneo") {
-            Text("${state.memoryCount.grouped()} imágenes analizadas guardadas")
+        SectionCard("Memoria de escaneo", icon = Icons.Outlined.Memory) {
+            Text(
+                "${state.memoryCount.grouped()} imágenes analizadas guardadas",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
             Hint("Gracias a esto, volver a escanear solo analiza las imágenes nuevas o modificadas.")
             OutlinedButton(onClick = vm::clearMemory, enabled = !state.scanning && state.memoryCount > 0) {
                 Text("Borrar y analizar todo de nuevo")
             }
         }
 
-        SectionCard("Acerca de") {
+        SectionCard("Acerca de", icon = Icons.Outlined.Info) {
             val context = androidx.compose.ui.platform.LocalContext.current
             val version = remember {
                 runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()

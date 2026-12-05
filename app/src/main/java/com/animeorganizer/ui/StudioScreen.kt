@@ -1,5 +1,13 @@
 package com.animeorganizer.ui
 
+import androidx.compose.material.icons.filled.FolderSpecial
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
@@ -23,6 +31,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -84,6 +94,7 @@ fun StudioScreen(state: StudioState, studio: Studio) {
         studio.onSystemResult(it.resultCode == Activity.RESULT_OK)
     }
     var showSources by rememberSaveable { mutableStateOf(false) }
+    val tick = rememberTick()
     var preview by remember { mutableStateOf<com.animeorganizer.data.MediaImage?>(null) }
 
     LaunchedEffect(Unit) {
@@ -97,6 +108,7 @@ fun StudioScreen(state: StudioState, studio: Studio) {
             EmptyState(
                 "Imágenes de Anime Studio",
                 "Buscá, ordená, organizá o eliminá las imágenes creadas por Anime Studio. Necesito permiso para ver tus fotos.",
+                icon = Icons.Outlined.AutoAwesome,
             ) {
                 Button(onClick = { if (hasPermission()) studio.load() else permissionLauncher.launch(permission) }) {
                     Text("Buscar imágenes")
@@ -124,7 +136,7 @@ fun StudioScreen(state: StudioState, studio: Studio) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                SectionCard("Origen de las imágenes") {
+                SectionCard("Origen de las imágenes", icon = Icons.Outlined.Apps) {
                     val chosenLabels = state.sources.filter { it.id in state.chosen }.map { it.label }
                     Text(
                         when {
@@ -137,9 +149,15 @@ fun StudioScreen(state: StudioState, studio: Studio) {
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { showSources = !showSources }) {
+                            Icon(if (showSources) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(if (showSources) "Ocultar fuentes" else "Elegir fuentes")
                         }
-                        TextButton(onClick = { studio.load() }) { Text("Actualizar") }
+                        TextButton(onClick = { studio.load() }) {
+                            Icon(Icons.Outlined.Refresh, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Actualizar")
+                        }
                     }
                     if (showSources) {
                         state.sources.forEach { source ->
@@ -219,7 +237,10 @@ fun StudioScreen(state: StudioState, studio: Studio) {
                 val selected = image.uri in state.selected
                 Column(
                     Modifier.clip(RoundedCornerShape(14.dp)).combinedClickable(
-                        onClick = { studio.toggle(image.uri) },
+                        onClick = {
+                            tick()
+                            studio.toggle(image.uri)
+                        },
                         onLongClick = { preview = image },
                     ),
                 ) {
@@ -259,7 +280,11 @@ fun StudioScreen(state: StudioState, studio: Studio) {
         }
 
         if (state.selected.isNotEmpty() || state.working) {
-            Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shadowElevation = 12.dp,
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            ) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         if (state.working) "Moviendo…"
@@ -271,7 +296,11 @@ fun StudioScreen(state: StudioState, studio: Studio) {
                             onClick = { studio.prepareMove()?.let { systemLauncher.launch(it) } },
                             enabled = !state.working,
                             modifier = Modifier.weight(1f),
-                        ) { Text("Mover a ${Studio.TARGET_DISPLAY}", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        ) {
+                            Icon(Icons.Filled.FolderSpecial, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Mover a ${Studio.TARGET_DISPLAY}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                         Button(
                             onClick = { studio.prepareTrash()?.let { systemLauncher.launch(it) } },
                             enabled = !state.working,
@@ -299,22 +328,19 @@ private fun StudioPreview(
 ) {
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Surface(Modifier.fillMaxSize(), color = Color.Black) {
             Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxWidth().clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding(), contentAlignment = Alignment.Center) {
                     val full = rememberFullImage(image.uri)
                     if (full != null) {
-                        androidx.compose.foundation.Image(
-                            full, image.name, Modifier.fillMaxSize(),
-                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                        )
+                        ZoomableImage(full, image.name)
                     } else {
                         CircularProgressIndicator()
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         image.name, color = Color.White, modifier = Modifier.weight(1f),
                         maxLines = 1, overflow = TextOverflow.Ellipsis,

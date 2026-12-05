@@ -8,11 +8,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Done
-import androidx.compose.material.icons.filled.Face
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.FolderSpecial
+import androidx.compose.material.icons.filled.ImageSearch
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.FolderSpecial
+import androidx.compose.material.icons.outlined.ImageSearch
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -37,12 +46,12 @@ import com.animeorganizer.AnimeOrganizerApp
 import com.animeorganizer.Organizer
 import com.animeorganizer.data.MediaRepository
 
-enum class Tab(val label: String, val icon: ImageVector) {
-    SCAN("Escanear", Icons.Filled.Search),
-    REVIEW("Revisar", Icons.Filled.Star),
-    ORGANIZE("Organizar", Icons.Filled.Done),
-    STUDIO("Studio", Icons.Filled.Face),
-    SETTINGS("Configurar", Icons.Filled.Settings),
+enum class Tab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
+    SCAN("Escanear", Icons.Outlined.ImageSearch, Icons.Filled.ImageSearch),
+    REVIEW("Revisar", Icons.Outlined.PhotoLibrary, Icons.Filled.PhotoLibrary),
+    ORGANIZE("Organizar", Icons.Outlined.FolderSpecial, Icons.Filled.FolderSpecial),
+    STUDIO("Studio", Icons.Outlined.AutoAwesome, Icons.Filled.AutoAwesome),
+    SETTINGS("Ajustes", Icons.Outlined.Tune, Icons.Filled.Tune),
 }
 
 @Composable
@@ -76,19 +85,23 @@ fun AppRoot(
         Tab.REVIEW -> "${state.candidates.size.grouped()} resultados · ${selectedCount.grouped()} marcadas"
         Tab.ORGANIZE -> "Destino: ${MediaRepository.TARGET_DISPLAY}"
         Tab.STUDIO -> "Imágenes de Anime Studio · ${studioState.images.size.grouped()}"
-        Tab.SETTINGS -> "Ajustes del reconocimiento"
+        Tab.SETTINGS -> "Sensibilidad, velocidad y memoria"
     }
 
     Scaffold(
         topBar = { BrandHeader(subtitle) },
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t,
                         onClick = { tab = t },
-                        label = { Text(t.label) },
+                        label = { Text(t.label, maxLines = 1) },
+                        colors = NavigationBarItemDefaults.colors(
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
                         icon = {
                             val count = when (t) {
                                 Tab.REVIEW -> state.candidates.size
@@ -96,7 +109,7 @@ fun AppRoot(
                                 else -> 0
                             }
                             BadgedBox(badge = { if (count > 0) Badge { Text(if (count > 999) "999+" else "$count") } }) {
-                                Icon(t.icon, contentDescription = t.label)
+                                Icon(if (tab == t) t.selectedIcon else t.icon, contentDescription = t.label)
                             }
                         },
                     )
@@ -107,7 +120,12 @@ fun AppRoot(
         Box(Modifier.padding(padding).fillMaxSize()) {
             AnimatedContent(
                 targetState = tab,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                transitionSpec = {
+                    // Se desliza hacia el lado de la pestaña elegida.
+                    val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                    (slideInHorizontally { it / 6 * dir } + fadeIn()) togetherWith
+                        (slideOutHorizontally { -it / 6 * dir } + fadeOut())
+                },
                 label = "tab",
             ) { current ->
                 when (current) {

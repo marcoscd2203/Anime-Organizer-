@@ -1,5 +1,20 @@
 package com.animeorganizer.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.filled.FolderSpecial
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderSpecial
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material3.Icon
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -8,9 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -49,7 +62,11 @@ fun OrganizeScreen(state: UiState, vm: Organizer, onReview: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         state.moveReport?.let { r ->
-            SectionCard(if (r.undone) "Movimiento deshecho" else "¡Listo!") {
+            SectionCard(
+                if (r.undone) "Movimiento deshecho" else "¡Listo!",
+                icon = if (r.undone) Icons.AutoMirrored.Outlined.Undo else Icons.Outlined.CheckCircle,
+                container = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+            ) {
                 Text(
                     if (r.undone) "${r.moved.grouped()} imágenes volvieron a su carpeta."
                     else "${r.moved.grouped()} imágenes movidas a ${MediaRepository.TARGET_DISPLAY}.",
@@ -58,6 +75,8 @@ fun OrganizeScreen(state: UiState, vm: Organizer, onReview: () -> Unit) {
                 if (r.failed > 0) Text("No se pudieron mover: ${r.failed.grouped()}", color = MaterialTheme.colorScheme.error)
                 if (state.canUndo) {
                     OutlinedButton(onClick = { vm.prepareUndo()?.let { launcher.launch(it) } }, enabled = !state.moving) {
+                        Icon(Icons.AutoMirrored.Outlined.Undo, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text("Deshacer")
                     }
                 }
@@ -65,9 +84,14 @@ fun OrganizeScreen(state: UiState, vm: Organizer, onReview: () -> Unit) {
         }
 
         if (selected.isEmpty()) {
-            SectionCard("Nada marcado") {
-                Hint("Marcá las imágenes que quieras reunir en la pestaña Revisar.")
-                Button(onClick = onReview) { Text("Ir a Revisar") }
+            Box(Modifier.fillMaxWidth().height(420.dp)) {
+                EmptyState(
+                    "Nada marcado",
+                    "Marcá en Revisar las imágenes que quieras reunir en ${MediaRepository.TARGET_DISPLAY}.",
+                    icon = Icons.Outlined.FolderSpecial,
+                ) {
+                    Button(onClick = onReview) { Text("Ir a Revisar") }
+                }
             }
         } else {
             SelectionDetails(state, onMove = { vm.prepareMove()?.let { launcher.launch(it) } })
@@ -85,16 +109,11 @@ private fun SelectionDetails(state: UiState, onMove: () -> Unit) {
         // Vista previa de lo que se va a mover
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(selected.take(40), key = { it.uri.toString() }) { c ->
-                Thumbnail(c.uri, c.image.name, Modifier.size(84.dp).clip(RoundedCornerShape(16.dp)))
+                Thumbnail(c.uri, c.image.name, Modifier.size(92.dp).clip(MaterialTheme.shapes.medium))
             }
         }
 
-        SectionCard {
-            Text(
-                "${selected.size.grouped()} imágenes",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
+        SectionCard("${selected.size.grouped()} imágenes", icon = Icons.Outlined.PhotoLibrary, subtitle = "Listas para mover") {
             AnimeCharacter.entries.forEach { c ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CharacterDot(c, 10)
@@ -110,15 +129,16 @@ private fun SelectionDetails(state: UiState, onMove: () -> Unit) {
                 )
             }
             if (duplicates > 0) {
-                Text("⚠ Incluye ${duplicates.grouped()} repetidas.", color = MaterialTheme.colorScheme.error)
+                Banner(
+                    Icons.Outlined.ContentCopy, "Incluye ${duplicates.grouped()} repetidas de imágenes que ya tenés.",
+                    container = MaterialTheme.colorScheme.errorContainer,
+                    content = MaterialTheme.colorScheme.onErrorContainer,
+                )
             }
-            if (doubtful > 0) {
-                Text("⚠ Incluye ${doubtful.grouped()} dudosas.", color = MaterialTheme.colorScheme.tertiary)
-            }
+            if (doubtful > 0) Banner(Icons.AutoMirrored.Outlined.HelpOutline, "Incluye ${doubtful.grouped()} dudosas: revisalas antes de mover.")
         }
 
-        SectionCard("Destino") {
-            Text(MediaRepository.TARGET_DISPLAY, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        SectionCard("Destino", icon = Icons.Outlined.Folder, subtitle = MediaRepository.TARGET_DISPLAY) {
             Hint(
                 "Se mueve el archivo original: no se copia ni se recomprime, así que conserva resolución, " +
                     "calidad y formato. Si te arrepentís, podés deshacerlo.",
@@ -128,9 +148,11 @@ private fun SelectionDetails(state: UiState, onMove: () -> Unit) {
         Button(
             onClick = onMove,
             enabled = !state.moving && !state.scanning,
-            shape = RoundedCornerShape(18.dp),
+            shape = MaterialTheme.shapes.medium,
             modifier = Modifier.fillMaxWidth().height(60.dp),
         ) {
+            Icon(Icons.Filled.FolderSpecial, null)
+            Spacer(Modifier.width(10.dp))
             Text("Mover ${selected.size.grouped()} imágenes", style = MaterialTheme.typography.titleMedium)
         }
         if (state.moving) LinearProgressIndicator(Modifier.fillMaxWidth())

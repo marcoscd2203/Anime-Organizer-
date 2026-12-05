@@ -1,5 +1,23 @@
 package com.animeorganizer.ui
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.ImageSearch
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.shadow
+import com.animeorganizer.ui.theme.BrandGradientDiagonal
+import com.animeorganizer.ui.theme.MikuTealDeep
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BatteryAlert
+import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.Cancel
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.HorizontalDivider
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.Intent
@@ -141,94 +159,117 @@ fun ScanScreen(state: UiState, vm: Organizer, onReview: (ReviewFilter) -> Unit) 
         if (state.model !is ModelStatus.Ready) ModelCard(state.model, onRetry = vm::loadModel)
 
         state.notice?.let { notice ->
-            SectionCard("La app se había cerrado") {
-                Text(notice)
-                state.noticeDetails?.let { details ->
-                    Hint("Si vuelve a pasar, copiá el detalle y pasámelo para corregirlo.")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Banner(
+                Icons.Outlined.Info, notice,
+                container = MaterialTheme.colorScheme.secondaryContainer,
+                content = MaterialTheme.colorScheme.onSecondaryContainer,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    state.noticeDetails?.let { details ->
                         TextButton(onClick = {
                             val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
                             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Anime Organizer", details))
+                            vm.showMessage("Detalle copiado: pegalo en el chat para corregirlo.")
                         }) { Text("Copiar detalle") }
-                        TextButton(onClick = vm::dismissNotice) { Text("Entendido") }
                     }
-                } ?: TextButton(onClick = vm::dismissNotice) { Text("Entendido") }
+                    TextButton(onClick = vm::dismissNotice) { Text("Entendido") }
+                }
             }
         }
 
         if (!state.scanning) {
-            SectionCard("Modo de búsqueda") {
+            SectionCard("Opciones de búsqueda", icon = Icons.Outlined.Tune) {
+                Text("Modo", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     SearchMode.entries.forEachIndexed { i, mode ->
                         SegmentedButton(
                             selected = state.settings.searchMode == mode,
                             onClick = { vm.updateSettings { it.copy(searchMode = mode) } },
                             shape = SegmentedButtonDefaults.itemShape(index = i, count = SearchMode.entries.size),
-                        ) { Text(mode.label) }
+                        ) { Text(mode.label, maxLines = 1) }
                     }
                 }
                 Hint(state.settings.searchMode.description)
                 BatchSelector(state, vm)
-            }
 
-            SectionCard("Segundo plano") {
-                if (unrestricted) {
-                    Text("Listo: la búsqueda sigue aunque bloquees el teléfono o cierres la app.", fontWeight = FontWeight.Medium)
-                    Hint("El progreso se ve en la notificación. Conviene dejar el celular cargando.")
-                } else {
-                    Text("Sigue con el teléfono bloqueado", fontWeight = FontWeight.Medium)
-                    Hint(
-                        "Para que Android no la frene ni la cierre (sobre todo en Samsung, Xiaomi o Motorola), " +
-                            "permití que funcione sin restricciones de batería.",
-                    )
-                    Button(onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                                    .setData(Uri.parse("package:" + context.packageName)),
-                            )
-                        }.onFailure {
-                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                        }
-                    }) { Text("Permitir en segundo plano") }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                Text("Personajes", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AnimeCharacter.entries.forEach { c ->
+                        FilterChip(
+                            selected = c in state.settings.enabled,
+                            onClick = {
+                                vm.updateSettings { s -> s.copy(enabled = if (c in s.enabled) s.enabled - c else s.enabled + c) }
+                            },
+                            label = { Text(c.displayName) },
+                            leadingIcon = { CharacterDot(c, 10) },
+                        )
+                    }
                 }
-            }
 
-            SectionCard("Dónde buscar") {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
                 val folders = state.folders
-                if (folders == null) {
-                    Hint("Todas las carpetas con imágenes, salvo las fotos de la cámara.")
-                } else {
-                    val excluded = folders.count { it.path in state.settings.excludedFolders }
-                    Text(
-                        "${(state.imagesToScan ?: 0).grouped()} imágenes en ${folders.size - excluded} carpetas",
-                        fontWeight = FontWeight.Medium,
-                    )
-                    if (excluded > 0) Hint("$excluded carpetas excluidas. Menos carpetas = búsqueda más rápida.")
-                }
-                TextButton(onClick = {
-                    if (state.folders == null) vm.refreshFolders()
-                    if (hasPermission()) showFolders = true else launcher.launch(requested)
-                }) { Text("Elegir carpetas") }
+                SettingRow(
+                    icon = Icons.Outlined.Folder,
+                    title = "Dónde buscar",
+                    detail = if (folders == null) {
+                        "Todas las carpetas, salvo las fotos de la cámara"
+                    } else {
+                        val excluded = folders.count { it.path in state.settings.excludedFolders }
+                        "${(state.imagesToScan ?: 0).grouped()} imágenes en ${folders.size - excluded} carpetas" +
+                            if (excluded > 0) " · $excluded excluidas" else ""
+                    },
+                    onClick = {
+                        if (state.folders == null) vm.refreshFolders()
+                        if (hasPermission()) showFolders = true else launcher.launch(requested)
+                    },
+                )
+                SettingRow(
+                    icon = if (unrestricted) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryAlert,
+                    title = if (unrestricted) "Segundo plano listo" else "Permitir en segundo plano",
+                    detail = if (unrestricted) {
+                        "Sigue con el teléfono bloqueado. Conviene dejarlo cargando."
+                    } else {
+                        "Para que Android no frene ni cierre la búsqueda (sobre todo Samsung, Xiaomi, Motorola)."
+                    },
+                    tint = if (unrestricted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                    onClick = if (unrestricted) null else {
+                        {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                                        .setData(Uri.parse("package:" + context.packageName)),
+                                )
+                            }.onFailure {
+                                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            }
+                        }
+                    },
+                )
             }
         }
 
         // Recién encontradas
         AnimatedVisibility(state.candidates.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    if (state.scanning) "Recién encontradas" else "Encontradas",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (state.scanning) "Recién encontradas" else "Encontradas",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { onReview(ReviewFilter.ALL) }) { Text("Ver todas") }
+                }
                 val recent = remember(state.candidates) { state.candidates.takeLast(20).reversed() }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(recent, key = { it.uri.toString() }) { c ->
                         Thumbnail(
                             c.uri, c.image.name,
                             Modifier
-                                .size(76.dp)
-                                .clip(RoundedCornerShape(16.dp))
+                                .size(84.dp)
+                                .clip(MaterialTheme.shapes.medium)
                                 .clickable { onReview(ReviewFilter.ALL) },
                         )
                     }
@@ -255,7 +296,10 @@ fun ScanScreen(state: UiState, vm: Organizer, onReview: (ReviewFilter) -> Unit) 
         }
 
         state.summary?.let { s ->
-            SectionCard(if (s.cancelled) "Búsqueda cancelada" else "Última búsqueda") {
+            SectionCard(
+                if (s.cancelled) "Búsqueda cancelada" else "Última búsqueda",
+                icon = if (s.cancelled) Icons.Outlined.Cancel else Icons.Outlined.CheckCircle,
+            ) {
                 if (s.cancelled) {
                     Text("Se conserva lo encontrado hasta ese momento.")
                 } else {
@@ -277,27 +321,11 @@ fun ScanScreen(state: UiState, vm: Organizer, onReview: (ReviewFilter) -> Unit) 
             }
         }
 
-        // Qué se busca
-        SectionCard("Qué se busca") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AnimeCharacter.entries.forEach { c ->
-                    FilterChip(
-                        selected = c in state.settings.enabled,
-                        onClick = {
-                            vm.updateSettings { s -> s.copy(enabled = if (c in s.enabled) s.enabled - c else s.enabled + c) }
-                        },
-                        label = { Text(c.displayName) },
-                        leadingIcon = { CharacterDot(c, 10) },
-                        enabled = !state.scanning,
-                    )
-                }
-            }
-            Hint(
-                "Solas, juntas o con otros personajes. " +
-                    (if (state.settings.useTraits) "También reconoce fan art, chibi y 3D por sus rasgos. " else "") +
-                    "Confianza mínima: ${(state.settings.threshold * 100).roundToInt()} %.",
-            )
-        }
+        Hint(
+            "Encuentra a Miku y Teto solas, juntas o con otros personajes" +
+                (if (state.settings.useTraits) ", también en fan art, chibi y 3D por sus rasgos" else "") +
+                ". Confianza mínima: ${(state.settings.threshold * 100).roundToInt()} %. Todo ocurre en el teléfono, sin Internet.",
+        )
     }
 
     if (showFolders) {
@@ -318,8 +346,9 @@ private fun Hero(state: UiState, onScan: () -> Unit, onCancel: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(BrandGradient)
+            .shadow(10.dp, MaterialTheme.shapes.extraLarge, spotColor = MikuTealDeep)
+            .clip(MaterialTheme.shapes.extraLarge)
+            .background(BrandGradientDiagonal)
             .padding(22.dp),
     ) {
         val progress = state.progress
@@ -327,6 +356,20 @@ private fun Hero(state: UiState, onScan: () -> Unit, onCancel: () -> Unit) {
             ScanningHero(progress, found = state.candidates.size, onCancel = onCancel)
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AnimeCharacter.entries.forEach { c ->
+                        Surface(color = Color.White.copy(alpha = 0.18f), contentColor = Color.White, shape = CircleShape) {
+                            Row(
+                                Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                CharacterDot(c, 8)
+                                Text(c.displayName, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
                 Text(
                     if (state.memoryCount > 0) "¿Imágenes nuevas?" else "Encontrá a Miku y Teto",
                     style = MaterialTheme.typography.headlineSmall,
@@ -349,9 +392,11 @@ private fun Hero(state: UiState, onScan: () -> Unit, onCancel: () -> Unit) {
                         containerColor = Color.White,
                         contentColor = MaterialTheme.colorScheme.primary,
                     ),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth().height(56.dp),
                 ) {
+                    Icon(Icons.Filled.ImageSearch, null, Modifier.size(22.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         if (state.memoryCount > 0) "Buscar de nuevo" else "Escanear galería",
                         style = MaterialTheme.typography.titleMedium,
