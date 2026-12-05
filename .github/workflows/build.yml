@@ -10,14 +10,12 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-
-      - uses: android-actions/setup-android@v3
 
       - uses: gradle/actions/setup-gradle@v4
 
@@ -31,6 +29,7 @@ jobs:
         run: bash prepare-model.sh
 
       - name: Compilar
+        # El runner de GitHub ya trae el SDK de Android (ANDROID_HOME).
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
