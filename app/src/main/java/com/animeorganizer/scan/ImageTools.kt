@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Movie
 import android.net.Uri
+import android.util.Size
 import java.security.MessageDigest
 import kotlin.math.max
 import kotlin.math.min
@@ -16,7 +17,59 @@ object ImageTools {
     /** Los GIF más grandes que esto se analizan solo por su primer fotograma. */
     private const val MAX_GIF_BYTES = 40L * 1024 * 1024
 
-    /** Decodifica una imagen reducida para que su lado mayor no supere [maxSide]. */
+    /**
+     * Carga rápida usando la miniatura que Android ya tiene guardada (no abre la
+     * foto completa). Si no hay miniatura, decodifica la imagen reducida.
+     */
+    fun loadPreview(resolver: ContentResolver, uri: Uri, side: Int): Bitmap {
+        val thumb = runCatching { resolver.loadThumbnail(uri, Size(side, side), null) }.getOrNull()
+        // Algunas miniaturas del sistema son muy chicas: en ese caso se decodifica la imagen.
+        if (thumb != null && (thumb.width >= side / 2 || thumb.height >= side / 2)) {
+            return toSoftware(thumb)
+        }
+        thumb?.recycle()
+        return decodeStill(resolver, uri, side)
+    }
+
+    /** Los bitmaps "de hardware" no permiten leer píxeles: se copian a memoria normal. */
+    private fun toSoftware(bitmap: Bitmap): Bitmap {
+        if (bitmap.config != Bitmap.Config.HARDWARE) return bitmap
+        val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        bitmap.recycle()
+        return copy
+    }
+
+    /** Proporción de píxeles de cada color que interesa, medida en una versión chica. */
+    class ColorProfile(val aqua: Float, val red: Float, val grayscale: Boolean)
+
+    /**
+     * Filtro previo: ¿hay pelo turquesa/celeste (Miku, Snow Miku) o rojo/rosa
+     * (Teto, Sakura Miku)? Tarda unos milisegundos, frente a ~1 s de la IA.
+     */
+    fun colorProfile(source: Bitmap): ColorProfile {
+        val w = 96
+        val h = max(1, source.height * w / max(1, source.width))
+        val small = Bitmap.createScaledBitmap(source, w, h, false)
+        val px = IntArray(w * h)
+        small.getPixels(px, 0, w, 0, 0, w, h)
+        if (small !== source) small.recycle()
+        val hsv = FloatArray(3)
+        var aqua = 0
+        var red = 0
+        var satSum = 0f
+        for (p in px) {
+            Color.colorToHSV(p, hsv)
+            val hue = hsv[0]
+            val sat = hsv[1]
+            val v = hsv[2]
+            satSum += sat
+            if (sat < 0.22f || v < 0.2f) continue
+            if (hue in 155f..215f) aqua++
+            if ((hue >= 320f || hue <= 14f) && sat >= 0.3f) red++
+        }
+        val n = px.size.toFloat()
+        return ColorProfile(aqua / n, red / n, grayscale = satSum / n < 0.07f)
+    }
     fun decodeStill(resolver: ContentResolver, uri: Uri, maxSide: Int): Bitmap =
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -56,11 +109,23 @@ object ImageTools {
         }
     }
 
-    /** Cuatro esquinas y centro, cada uno de 2/3 del tamaño: ayuda con grupos. */
-    fun crops(source: Bitmap): List<Bitmap> {
+    /**
+     * Recortes para encontrar personajes pequeños o en grupos.
+     * 2: dos mitades superpuestas a lo largo del lado mayor. 5: cuatro esquinas y centro.
+     */
+    fun crops(source: Bitmap, count: Int): List<Bitmap> {
         val w = source.width
         val h = source.height
-        if (w < 8 || h < 8) return emptyList()
+        if (w < 8 || h < 8 || count <= 0) return emptyList()
+        if (count <= 2) {
+            return if (w >= h) {
+                val cw = w * 3 / 5
+                listOf(Bitmap.createBitmap(source, 0, 0, cw, h), Bitmap.createBitmap(source, w - cw, 0, cw, h))
+            } else {
+                val ch = h * 3 / 5
+                listOf(Bitmap.createBitmap(source, 0, 0, w, ch), Bitmap.createBitmap(source, 0, h - ch, w, ch))
+            }
+        }
         val cw = w * 2 / 3
         val ch = h * 2 / 3
         val origins = listOf(0 to 0, w - cw to 0, 0 to h - ch, w - cw to h - ch, (w - cw) / 2 to (h - ch) / 2)

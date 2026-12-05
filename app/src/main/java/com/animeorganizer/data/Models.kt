@@ -107,6 +107,10 @@ data class ScanProgress(
     val done: Int,
     val total: Int,
     val etaSeconds: Long? = null,
+    /** Imágenes por segundo (contando las descartadas por el filtro y las de memoria). */
+    val perSecond: Float? = null,
+    val analyzedByAi: Int = 0,
+    val skippedByFilter: Int = 0,
 )
 
 data class ScanSummary(
@@ -116,7 +120,16 @@ data class ScanSummary(
     val alreadyOrganized: Int,
     val seconds: Long,
     val cancelled: Boolean = false,
+    val analyzedByAi: Int = 0,
+    val skippedByFilter: Int = 0,
+    val excludedByFolder: Int = 0,
 )
+
+/** Una carpeta del teléfono con imágenes. */
+data class FolderInfo(val path: String, val count: Int) {
+    val isCamera: Boolean get() = path.startsWith("DCIM/", ignoreCase = true)
+    val displayName: String get() = path.trimEnd('/').ifEmpty { "(raíz)" }
+}
 
 /** Para poder deshacer un movimiento. */
 class MovedImage(val uri: Uri, val originalPath: String, val originalName: String)

@@ -28,7 +28,7 @@ import com.animeorganizer.MainViewModel
 import com.animeorganizer.UiState
 import com.animeorganizer.data.AnimeCharacter
 import com.animeorganizer.data.Confidence
-import com.animeorganizer.data.DeepMode
+import com.animeorganizer.data.SearchMode
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -98,26 +98,25 @@ fun SettingsScreen(state: UiState, vm: MainViewModel) {
             )
         }
 
-        SectionCard("Análisis de recortes") {
-            Hint("Ayuda a encontrar personajes pequeños o en grupos.")
+        SectionCard("Velocidad") {
+            Text("Modo de búsqueda", fontWeight = FontWeight.Medium)
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                DeepMode.entries.forEachIndexed { i, mode ->
+                SearchMode.entries.forEachIndexed { i, mode ->
                     SegmentedButton(
-                        selected = s.deepMode == mode,
-                        onClick = { vm.updateSettings { it.copy(deepMode = mode) } },
-                        shape = SegmentedButtonDefaults.itemShape(index = i, count = DeepMode.entries.size),
+                        selected = s.searchMode == mode,
+                        onClick = { vm.updateSettings { it.copy(searchMode = mode) } },
+                        shape = SegmentedButtonDefaults.itemShape(index = i, count = SearchMode.entries.size),
                     ) { Text(mode.label) }
                 }
             }
-            Hint(s.deepMode.description)
-            Text("Fotogramas por GIF: ${s.gifFrames}", fontWeight = FontWeight.Medium)
-            Slider(
-                value = s.gifFrames.toFloat(),
-                onValueChange = { v -> vm.updateSettings { it.copy(gifFrames = v.roundToInt()) } },
-                valueRange = 1f..12f,
-                steps = 10,
-            )
-            Hint("Se analizan fotogramas repartidos a lo largo de la animación. Aplica a imágenes nuevas.")
+            Hint(s.searchMode.description)
+            state.engine?.let { engine ->
+                Text("Motor de IA: $engine", fontWeight = FontWeight.Medium)
+                Hint(
+                    "Elegido automáticamente por ser el más rápido en este celular" +
+                        (if (state.engineMs > 0) " (~${state.engineMs} ms por análisis)." else "."),
+                )
+            }
         }
 
         SectionCard("Memoria de escaneo") {
@@ -129,7 +128,7 @@ fun SettingsScreen(state: UiState, vm: MainViewModel) {
         }
 
         SectionCard("Acerca de") {
-            Text("Anime Organizer 0.4.3")
+            Text("Anime Organizer 0.5")
             Hint(
                 "IA: WD v1.4 ConvNext v2 (SmilingWolf, Apache-2.0), comprimida al compilar, con ONNX Runtime. Todo el análisis ocurre en " +
                     "el teléfono: la app no tiene permiso de Internet y ninguna imagen sale del dispositivo.",

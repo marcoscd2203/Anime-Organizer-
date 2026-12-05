@@ -1,4 +1,4 @@
-# Anime Organizer 0.4
+# Anime Organizer 0.5
 
 App Android (11 o superior) que encuentra imágenes de **Hatsune Miku** y **Kasane Teto** en el
 teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Teto`.
@@ -15,14 +15,25 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
   tirabuzones para Teto). Los rasgos encuentran fan art, chibi y 3D donde la etiqueta falla; se
   marcan con ≈ y nunca cuentan como "seguras".
 - **Niveles de confianza:** Seguras, Probables y Dudosas (cerca del umbral, se muestran sin marcar).
-- **Recortes automáticos:** solo se revisan recortes de las imágenes que quedaron "cerca" de
-  coincidir (modo Auto). También hay modos Siempre y Nunca.
-- **GIF animados:** varios fotogramas repartidos (6 por defecto, de 1 a 12); se detiene antes si
-  ya está seguro.
+- **GIF animados:** varios fotogramas repartidos (hasta 3, 4 u 8 según el modo); se detiene en
+  cuanto encuentra al personaje o si el primer fotograma no tiene indicios.
 - **Memoria de escaneo:** se guarda lo que la IA vio en cada imagen. Volver a escanear solo analiza
   las imágenes nuevas o modificadas, y cambiar la sensibilidad actualiza los resultados al instante.
 - **Duplicados:** copias exactas (SHA-256) y casi iguales (dHash), comparadas también con lo que ya
   está en la carpeta de destino. Se muestran como "Repetidas" y no se marcan solas.
+
+### Velocidad
+- **Modos de búsqueda:** Rápido (por defecto), Equilibrado y Exhaustivo.
+- **Filtro de color previo:** en milisegundos descarta, sin usar la IA, las imágenes sin pelo
+  turquesa/celeste (Miku, Snow Miku) ni rojo/rosa (Teto, Sakura Miku). En modo Equilibrado se
+  conservan las imágenes en blanco y negro (manga, bocetos).
+- **Carpetas:** se elige dónde buscar; las fotos de la cámara (DCIM) empiezan excluidas.
+- **Miniaturas del sistema** en lugar de decodificar cada foto completa, preparadas en paralelo
+  mientras la IA analiza.
+- **Motor de IA automático:** la primera vez se comparan el procesador, XNNPACK y NNAPI, y se usa
+  el más rápido que da los mismos resultados.
+- **Recortes y fotogramas extra** solo cuando una imagen queda cerca de coincidir.
+- **Guardado cada 200 imágenes** y pantalla encendida durante el escaneo.
 
 ### Interfaz
 - **Escanear:** progreso en anillo con tiempo restante, tira de imágenes recién encontradas y

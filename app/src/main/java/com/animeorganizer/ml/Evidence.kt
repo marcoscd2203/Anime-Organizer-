@@ -74,11 +74,11 @@ object EvidenceEngine {
     }
 
     /**
-     * Con análisis automático, se revisan recortes solo si la imagen completa
-     * quedó "cerca": hay algo del personaje, pero no alcanza.
+     * Se revisan recortes o más fotogramas solo si la imagen quedó "cerca":
+     * hay algo del personaje (al menos [floor]), pero no alcanza el umbral.
      */
-    fun nearMiss(evidence: Array<Evidence>, settings: AppSettings): Boolean {
+    fun nearMiss(evidence: Array<Evidence>, settings: AppSettings, floor: Float): Boolean {
         val score = best(evidence, settings)?.score ?: return false
-        return score >= 0.15f && score < settings.threshold
+        return score >= floor && score < settings.threshold
     }
 }

@@ -5,6 +5,7 @@ import com.animeorganizer.ml.TrackedTags
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Memoria de escaneo: guarda lo que el modelo vio en cada imagen. Así, al volver
@@ -15,18 +16,29 @@ class ScanCache(context: Context) {
 
     class Entry(
         val tags: FloatArray,
-        /** 0 = no se analizó con el modelo (solo huellas de duplicados). */
+        /**
+         * Fotogramas analizados por la IA. 0 = no se analizó (solo huellas de duplicados);
+         * [FILTERED] = descartada por el filtro de color, sin usar la IA.
+         */
         val frames: Int,
         val cropsDone: Boolean,
         val dHash: Long,
         val sha: String?,
-    )
+    ) {
+        val analyzed: Boolean get() = frames > 0
+        val filtered: Boolean get() = frames == FILTERED
+
+        companion object {
+            const val FILTERED = -1
+        }
+    }
 
     private val file = File(context.filesDir, "scan_cache.bin")
     private val tmp = File(context.filesDir, "scan_cache.tmp")
 
+    /** Mapa seguro para usar desde varios hilos a la vez (preparación y análisis en paralelo). */
     fun load(): MutableMap<String, Entry> {
-        val map = HashMap<String, Entry>()
+        val map = ConcurrentHashMap<String, Entry>()
         if (!file.exists()) return map
         try {
             DataInputStream(file.inputStream().buffered()).use { input ->

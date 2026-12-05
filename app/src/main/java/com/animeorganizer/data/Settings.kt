@@ -2,10 +2,36 @@ package com.animeorganizer.data
 
 import android.content.Context
 
-enum class DeepMode(val label: String, val description: String) {
-    AUTO("Auto", "Revisa recortes solo cuando una imagen queda cerca de coincidir."),
-    ALWAYS("Siempre", "Revisa recortes en toda imagen que no coincida. Mucho más lento."),
-    NEVER("Nunca", "Solo la imagen completa. Lo más rápido."),
+/** Equilibrio entre velocidad y exhaustividad de la búsqueda. */
+enum class SearchMode(
+    val label: String,
+    val description: String,
+    /** Descartar antes de usar la IA las imágenes sin los colores de los personajes. */
+    val colorFilter: Boolean,
+    /** Descartar imágenes en blanco y negro (manga, bocetos) en el filtro de color. */
+    val skipGrayscale: Boolean,
+    /** Máximo de fotogramas por GIF. */
+    val gifFrames: Int,
+    /** Recortes que se analizan cuando una imagen queda cerca de coincidir (0 = ninguno). */
+    val crops: Int,
+    /** Desde qué puntuación una imagen "queda cerca" y vale la pena mirar recortes/fotogramas. */
+    val nearMissFloor: Float,
+) {
+    FAST(
+        "Rápido",
+        "Filtra por color, sin recortes y pocos fotogramas de GIF. Lo más veloz.",
+        colorFilter = true, skipGrayscale = true, gifFrames = 3, crops = 0, nearMissFloor = 0.20f,
+    ),
+    BALANCED(
+        "Equilibrado",
+        "Filtra por color, pero incluye manga en blanco y negro. Revisa 2 recortes si una imagen queda cerca.",
+        colorFilter = true, skipGrayscale = false, gifFrames = 4, crops = 2, nearMissFloor = 0.30f,
+    ),
+    THOROUGH(
+        "Exhaustivo",
+        "Analiza todas las imágenes con la IA y revisa 5 recortes si una queda cerca. Mucho más lento.",
+        colorFilter = false, skipGrayscale = false, gifFrames = 8, crops = 5, nearMissFloor = 0.15f,
+    ),
 }
 
 data class AppSettings(
@@ -16,9 +42,11 @@ data class AppSettings(
     val useTraits: Boolean = true,
     /** Mostrar las imágenes que quedaron cerca del umbral, sin marcarlas. */
     val showDoubtful: Boolean = true,
-    val deepMode: DeepMode = DeepMode.AUTO,
-    /** Cuántos fotogramas de cada GIF animado se analizan. */
-    val gifFrames: Int = 6,
+    val searchMode: SearchMode = SearchMode.FAST,
+    /** Carpetas (RELATIVE_PATH) que no se revisan. */
+    val excludedFolders: Set<String> = emptySet(),
+    /** false hasta que se aplica la exclusión inicial de las fotos de la cámara. */
+    val foldersInitialized: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_THRESHOLD = 0.60f
@@ -33,9 +61,10 @@ class SettingsStore(context: Context) {
         enabled = AnimeCharacter.entries.filter { prefs.getBoolean("char_${it.name}", true) }.toSet(),
         useTraits = prefs.getBoolean("useTraits", true),
         showDoubtful = prefs.getBoolean("showDoubtful", true),
-        deepMode = runCatching { DeepMode.valueOf(prefs.getString("deepMode", null) ?: "AUTO") }
-            .getOrDefault(DeepMode.AUTO),
-        gifFrames = prefs.getInt("gifFrames", 6),
+        searchMode = runCatching { SearchMode.valueOf(prefs.getString("searchMode", null) ?: "FAST") }
+            .getOrDefault(SearchMode.FAST),
+        excludedFolders = prefs.getStringSet("excludedFolders", emptySet())?.toSet() ?: emptySet(),
+        foldersInitialized = prefs.getBoolean("foldersInitialized", false),
     )
 
     fun save(s: AppSettings) {
@@ -44,8 +73,9 @@ class SettingsStore(context: Context) {
             AnimeCharacter.entries.forEach { putBoolean("char_${it.name}", it in s.enabled) }
             putBoolean("useTraits", s.useTraits)
             putBoolean("showDoubtful", s.showDoubtful)
-            putString("deepMode", s.deepMode.name)
-            putInt("gifFrames", s.gifFrames)
+            putString("searchMode", s.searchMode.name)
+            putStringSet("excludedFolders", s.excludedFolders)
+            putBoolean("foldersInitialized", s.foldersInitialized)
         }.apply()
     }
 }

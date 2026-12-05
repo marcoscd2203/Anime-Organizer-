@@ -30,9 +30,18 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +57,7 @@ import com.animeorganizer.UiState
 import com.animeorganizer.data.AnimeCharacter
 import com.animeorganizer.data.Confidence
 import com.animeorganizer.data.ScanProgress
+import com.animeorganizer.data.SearchMode
 import com.animeorganizer.ui.theme.BrandGradient
 import kotlin.math.roundToInt
 
@@ -76,10 +86,16 @@ fun ScanScreen(state: UiState, vm: MainViewModel, onReview: (ReviewFilter) -> Un
             else -> vm.showMessage("Sin permiso para leer imágenes.")
         }
     }
+    fun hasPermission() =
+        ContextCompat.checkSelfPermission(context, fullPermission) == PackageManager.PERMISSION_GRANTED
     fun begin() {
-        val granted = ContextCompat.checkSelfPermission(context, fullPermission) == PackageManager.PERMISSION_GRANTED
-        if (granted) vm.startScan() else launcher.launch(requested)
+        if (hasPermission()) vm.startScan() else launcher.launch(requested)
     }
+    // Si ya hay permiso, se leen las carpetas para mostrar cuántas imágenes se van a revisar.
+    LaunchedEffect(Unit) {
+        if (state.folders == null && hasPermission()) vm.refreshFolders()
+    }
+    var showFolders by rememberSaveable { mutableStateOf(false) }
 
     Column(
         Modifier
@@ -92,6 +108,39 @@ fun ScanScreen(state: UiState, vm: MainViewModel, onReview: (ReviewFilter) -> Un
         Hero(state, onScan = { begin() }, onCancel = vm::cancelScan)
 
         if (state.model !is ModelStatus.Ready) ModelCard(state.model, onRetry = vm::loadModel)
+
+        if (!state.scanning) {
+            SectionCard("Modo de búsqueda") {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    SearchMode.entries.forEachIndexed { i, mode ->
+                        SegmentedButton(
+                            selected = state.settings.searchMode == mode,
+                            onClick = { vm.updateSettings { it.copy(searchMode = mode) } },
+                            shape = SegmentedButtonDefaults.itemShape(index = i, count = SearchMode.entries.size),
+                        ) { Text(mode.label) }
+                    }
+                }
+                Hint(state.settings.searchMode.description)
+            }
+
+            SectionCard("Dónde buscar") {
+                val folders = state.folders
+                if (folders == null) {
+                    Hint("Todas las carpetas con imágenes, salvo las fotos de la cámara.")
+                } else {
+                    val excluded = folders.count { it.path in state.settings.excludedFolders }
+                    Text(
+                        "${(state.imagesToScan ?: 0).grouped()} imágenes en ${folders.size - excluded} carpetas",
+                        fontWeight = FontWeight.Medium,
+                    )
+                    if (excluded > 0) Hint("$excluded carpetas excluidas. Menos carpetas = búsqueda más rápida.")
+                }
+                TextButton(onClick = {
+                    if (state.folders == null) vm.refreshFolders()
+                    if (hasPermission()) showFolders = true else launcher.launch(requested)
+                }) { Text("Elegir carpetas") }
+            }
+        }
 
         // Recién encontradas
         AnimatedVisibility(state.candidates.isNotEmpty()) {
@@ -140,9 +189,14 @@ fun ScanScreen(state: UiState, vm: MainViewModel, onReview: (ReviewFilter) -> Un
                     Text("Se conserva lo encontrado hasta ese momento.")
                 } else {
                     Text("${s.scanned.grouped()} imágenes revisadas en ${formatDuration(s.seconds)}")
+                    Hint("${s.analyzedByAi.grouped()} analizadas con la IA.")
+                    if (s.skippedByFilter > 0) {
+                        Hint("${s.skippedByFilter.grouped()} descartadas al instante por no tener los colores de los personajes.")
+                    }
                     if (s.fromMemory > 0) {
                         Hint("${s.fromMemory.grouped()} ya estaban analizadas y se leyeron de memoria.")
                     }
+                    if (s.excludedByFolder > 0) Hint("${s.excludedByFolder.grouped()} en carpetas excluidas.")
                     if (s.alreadyOrganized > 0) Hint("${s.alreadyOrganized.grouped()} ya estaban en la carpeta de destino.")
                     if (s.errors > 0) Hint("${s.errors.grouped()} no se pudieron leer.")
                 }
@@ -171,6 +225,18 @@ fun ScanScreen(state: UiState, vm: MainViewModel, onReview: (ReviewFilter) -> Un
                 "Solas, juntas o con otros personajes. " +
                     (if (state.settings.useTraits) "También reconoce fan art, chibi y 3D por sus rasgos. " else "") +
                     "Confianza mínima: ${(state.settings.threshold * 100).roundToInt()} %.",
+            )
+        }
+    }
+
+    if (showFolders) {
+        state.folders?.let { folders ->
+            FolderDialog(
+                folders = folders,
+                excluded = state.settings.excludedFolders,
+                onToggle = vm::setFolderIncluded,
+                onAll = vm::setAllFoldersIncluded,
+                onDismiss = { showFolders = false },
             )
         }
     }
@@ -260,6 +326,15 @@ private fun ScanningHero(p: ScanProgress, found: Int, onCancel: () -> Unit) {
                 color = Color.White.copy(alpha = 0.9f),
                 textAlign = TextAlign.Center,
             )
+            p.perSecond?.let { rate ->
+                Text(
+                    "${"%.1f".format(rate)} imágenes/s · ${p.analyzedByAi.grouped()} con IA · " +
+                        "${p.skippedByFilter.grouped()} descartadas por color",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.85f),
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         OutlinedButton(
             onClick = onCancel,
@@ -272,9 +347,9 @@ private fun ScanningHero(p: ScanProgress, found: Int, onCancel: () -> Unit) {
 private fun ModelCard(status: ModelStatus, onRetry: () -> Unit) {
     SectionCard {
         when (status) {
-            ModelStatus.Loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+            is ModelStatus.Loading -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                Text("  Preparando la IA… la primera vez puede tardar un minuto.")
+                Text("  ${status.message}")
             }
             ModelStatus.Ready -> Unit
             is ModelStatus.Failed -> {

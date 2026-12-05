@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
 import com.animeorganizer.data.AppSettings
-import com.animeorganizer.data.DeepMode
 import com.animeorganizer.data.Fingerprint
 import com.animeorganizer.data.ImageResult
 import com.animeorganizer.data.MediaImage
@@ -12,18 +11,29 @@ import com.animeorganizer.data.MediaRepository
 import com.animeorganizer.data.ScanCache
 import com.animeorganizer.data.ScanProgress
 import com.animeorganizer.data.ScanSummary
+import com.animeorganizer.data.SearchMode
 import com.animeorganizer.ml.EvidenceEngine
 import com.animeorganizer.ml.Tagger
 import com.animeorganizer.ml.TrackedTags
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 
 /**
- * Recorre las imágenes del teléfono. Lo que ya se analizó antes se toma de la
- * memoria de escaneo; solo las imágenes nuevas o modificadas pasan por el modelo.
+ * Recorre las imágenes del teléfono lo más rápido posible:
+ *  - Lo ya analizado se toma de la memoria de escaneo.
+ *  - Un filtro de color descarta en milisegundos las imágenes sin los colores
+ *    de los personajes, sin usar la IA.
+ *  - Se usan las miniaturas del sistema en lugar de abrir cada foto completa.
+ *  - Mientras la IA analiza una imagen, otros hilos ya preparan las siguientes.
+ *  - Recortes y fotogramas extra solo cuando una imagen queda cerca de coincidir.
  */
 class ScanEngine(
     private val context: Context,
@@ -32,17 +42,34 @@ class ScanEngine(
 ) {
     class Output(val summary: ScanSummary, val fingerprints: List<Fingerprint>)
 
+    /** Una imagen lista para la IA (o resuelta sin ella). */
+    private sealed interface Prepared {
+        val image: MediaImage
+
+        class FromMemory(override val image: MediaImage, val entry: ScanCache.Entry) : Prepared
+        class Filtered(override val image: MediaImage) : Prepared
+        class Failed(override val image: MediaImage) : Prepared
+        class ToAnalyze(
+            override val image: MediaImage,
+            val frames: List<Bitmap>,
+            val previous: ScanCache.Entry?,
+        ) : Prepared
+    }
+
     suspend fun run(
         settings: AppSettings,
         onProgress: (ScanProgress) -> Unit,
         onResult: (ImageResult) -> Unit,
+        onCheckpoint: () -> Unit,
     ): Output = withContext(Dispatchers.Default) {
         val started = SystemClock.elapsedRealtime()
         val resolver = context.contentResolver
         onProgress(ScanProgress("Buscando imágenes…", 0, 0))
         val all = MediaRepository.queryImages(context)
         val inTarget = all.filter(MediaRepository::isInTarget)
-        val toScan = all.filterNot(MediaRepository::isInTarget)
+        val candidates = all.filterNot(MediaRepository::isInTarget)
+        val toScan = candidates.filterNot { MediaRepository.isExcluded(it, settings.excludedFolders) }
+        val excludedByFolder = candidates.size - toScan.size
 
         // 1. Huellas de lo que ya está organizado, para detectar duplicados.
         val fingerprints = ArrayList<Fingerprint>()
@@ -51,13 +78,13 @@ class ScanEngine(
             onProgress(ScanProgress("Revisando ${MediaRepository.TARGET_DISPLAY}", i, inTarget.size))
             try {
                 val known = memory[image.cacheKey]
-                val entry = if (known?.sha != null) known else {
-                    val bmp = ImageTools.decodeStill(resolver, image.uri, 256)
+                val entry = if (known?.sha != null && known.dHash != 0L) known else {
+                    val bmp = ImageTools.loadPreview(resolver, image.uri, 256)
                     val dHash = ImageTools.dHash(bmp)
                     bmp.recycle()
                     ScanCache.Entry(
                         tags = known?.tags ?: FloatArray(TrackedTags.all.size),
-                        frames = known?.frames ?: 0,
+                        frames = known?.frames?.coerceAtLeast(0) ?: 0,
                         cropsDone = known?.cropsDone ?: false,
                         dHash = dHash,
                         sha = ImageTools.sha256(resolver, image.uri),
@@ -71,43 +98,81 @@ class ScanEngine(
             }
         }
 
-        // 2. Análisis (o lectura de memoria) del resto.
+        // 2. Preparación en paralelo + análisis con la IA.
+        val queue = Channel<Prepared>(capacity = QUEUE_SIZE)
+        val next = AtomicInteger(0)
+        var done = 0
         var fromMemory = 0
+        var filtered = 0
+        var analyzedByAi = 0
         var errors = 0
-        var analyzedNow = 0
-        var analysisMillis = 0L
-        toScan.forEachIndexed { i, image ->
-            ensureActive()
-            // Tiempo restante: velocidad del modelo × proporción de imágenes nuevas.
-            val eta = if (analyzedNow >= 3) {
-                val perImage = analysisMillis / analyzedNow
-                val newShare = analyzedNow.toFloat() / i
-                ((toScan.size - i) * newShare * perImage / 1000).toLong()
-            } else {
-                null
-            }
-            onProgress(ScanProgress("Analizando imágenes", i, toScan.size, eta))
-            try {
-                val cached = memory[image.cacheKey]?.takeIf { it.frames > 0 }
-                val entry = if (cached != null && !needsCrops(cached, settings)) {
-                    fromMemory++
-                    cached
-                } else {
-                    val t0 = SystemClock.elapsedRealtime()
-                    val fresh = analyze(image, settings, cached)
-                    analysisMillis += SystemClock.elapsedRealtime() - t0
-                    analyzedNow++
-                    memory[image.cacheKey] = fresh
-                    fresh
+        var sinceCheckpoint = 0
+        val scanStart = SystemClock.elapsedRealtime()
+
+        coroutineScope {
+            val workers = List(PREP_WORKERS) {
+                launch(Dispatchers.IO) {
+                    while (true) {
+                        val i = next.getAndIncrement()
+                        if (i >= toScan.size) break
+                        queue.send(prepare(toScan[i], settings))
+                    }
                 }
-                onResult(ImageResult(image, entry.tags, entry.frames, entry.dHash, entry.sha))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                errors++ // Archivo dañado, sin permiso o demasiado grande.
+            }
+            launch {
+                workers.joinAll()
+                queue.close()
+            }
+
+            for (item in queue) {
+                ensureActive()
+                try {
+                    when (item) {
+                        is Prepared.FromMemory -> {
+                            fromMemory++
+                            emit(item.image, item.entry, onResult)
+                        }
+                        is Prepared.Filtered -> filtered++
+                        is Prepared.Failed -> errors++
+                        is Prepared.ToAnalyze -> {
+                            val entry = try {
+                                analyze(item, settings)
+                            } finally {
+                                item.frames.forEach { it.recycle() }
+                            }
+                            memory[item.image.cacheKey] = entry
+                            analyzedByAi++
+                            emit(item.image, entry, onResult)
+                            if (++sinceCheckpoint >= CHECKPOINT_EVERY) {
+                                sinceCheckpoint = 0
+                                onCheckpoint() // Si la app se cierra, no se pierde lo analizado.
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    errors++ // Archivo dañado, sin permiso o demasiado grande.
+                }
+                done++
+                if (done % PROGRESS_EVERY == 0 || done == toScan.size) {
+                    val seconds = (SystemClock.elapsedRealtime() - scanStart) / 1000f
+                    val rate = if (seconds > 1f) done / seconds else null
+                    onProgress(
+                        ScanProgress(
+                            phase = "Analizando imágenes",
+                            done = done,
+                            total = toScan.size,
+                            etaSeconds = rate?.let { ((toScan.size - done) / it).toLong() },
+                            perSecond = rate,
+                            analyzedByAi = analyzedByAi,
+                            skippedByFilter = filtered,
+                        ),
+                    )
+                }
             }
         }
-        onProgress(ScanProgress("Listo", toScan.size, toScan.size))
+
         Output(
             summary = ScanSummary(
                 scanned = toScan.size,
@@ -115,86 +180,139 @@ class ScanEngine(
                 errors = errors,
                 alreadyOrganized = inTarget.size,
                 seconds = (SystemClock.elapsedRealtime() - started) / 1000,
+                analyzedByAi = analyzedByAi,
+                skippedByFilter = filtered,
+                excludedByFolder = excludedByFolder,
             ),
             fingerprints = fingerprints,
         )
     }
 
-    private fun needsCrops(entry: ScanCache.Entry, settings: AppSettings): Boolean {
-        if (entry.cropsDone) return false
-        val evidence = EvidenceEngine.evaluateAll(entry.tags, settings.useTraits)
-        return when (settings.deepMode) {
-            DeepMode.NEVER -> false
-            DeepMode.AUTO -> EvidenceEngine.nearMiss(evidence, settings)
-            DeepMode.ALWAYS -> EvidenceEngine.confidence(evidence, settings.copy(showDoubtful = false)) == null
-        }
+    private fun emit(image: MediaImage, entry: ScanCache.Entry, onResult: (ImageResult) -> Unit) {
+        onResult(ImageResult(image, entry.tags, entry.frames, entry.dHash, entry.sha))
     }
 
-    /** Analiza la imagen. Si ya había un análisis sin recortes, solo agrega los recortes. */
-    private fun analyze(image: MediaImage, settings: AppSettings, previous: ScanCache.Entry?): ScanCache.Entry {
-        val resolver = context.contentResolver
-        val frames: List<Bitmap> = buildList {
-            if (previous == null && image.isGif && settings.gifFrames > 1) {
-                addAll(
-                    runCatching {
-                        ImageTools.decodeGifFrames(resolver, image.uri, image.sizeBytes, settings.gifFrames, DECODE_SIDE)
-                    }.getOrDefault(emptyList()),
-                )
-            }
-            if (isEmpty()) add(ImageTools.decodeStill(resolver, image.uri, DECODE_SIDE))
-        }
+    /** Se ejecuta en los hilos de preparación: todo lo que no es la IA. */
+    private fun prepare(image: MediaImage, settings: AppSettings): Prepared {
+        val mode = settings.searchMode
+        val key = image.cacheKey
         try {
-            val tags = previous?.tags?.copyOf() ?: FloatArray(TrackedTags.all.size)
-            fun absorb(bitmap: Bitmap) {
-                val r = tagger.score(bitmap)
-                for (k in tags.indices) tags[k] = max(tags[k], r[k])
+            val cached = memory[key]
+            if (cached != null && cached.analyzed && !needsMore(cached, settings)) {
+                return Prepared.FromMemory(image, cached)
+            }
+            if (cached != null && cached.filtered && mode.colorFilter) return Prepared.Filtered(image)
+
+            val resolver = context.contentResolver
+            val preview = ImageTools.loadPreview(resolver, image.uri, previewSide(mode))
+            if (cached?.analyzed == true) {
+                // Ya se analizó; solo faltan los recortes.
+                return Prepared.ToAnalyze(image, listOf(preview), cached)
             }
 
-            var analyzed = previous?.frames ?: 0
-            if (previous == null) {
-                for (frame in frames) {
-                    absorb(frame)
-                    analyzed++
-                    val best = EvidenceEngine.best(EvidenceEngine.evaluateAll(tags, settings.useTraits), settings)
-                    if ((best?.score ?: 0f) >= CONFIDENT) break
+            if (mode.colorFilter) {
+                val colors = ImageTools.colorProfile(preview)
+                val hasColor = colors.aqua >= COLOR_MIN || colors.red >= COLOR_MIN
+                if (!hasColor && !(colors.grayscale && !mode.skipGrayscale)) {
+                    preview.recycle()
+                    // Solo se recuerda el descarte por color (vale en cualquier modo con filtro).
+                    if (!colors.grayscale) {
+                        memory[key] = ScanCache.Entry(
+                            FloatArray(TrackedTags.all.size), ScanCache.Entry.FILTERED, false, 0L, null,
+                        )
+                    }
+                    return Prepared.Filtered(image)
                 }
             }
 
-            val partial = ScanCache.Entry(tags, analyzed, false, 0L, null)
-            var cropsDone = false
-            if (needsCrops(partial, settings)) {
+            if (image.isGif && mode.gifFrames > 1) {
+                val frames = runCatching {
+                    ImageTools.decodeGifFrames(resolver, image.uri, image.sizeBytes, mode.gifFrames, previewSide(mode))
+                }.getOrDefault(emptyList())
+                if (frames.isNotEmpty()) {
+                    preview.recycle()
+                    return Prepared.ToAnalyze(image, frames, null)
+                }
+            }
+            return Prepared.ToAnalyze(image, listOf(preview), null)
+        } catch (e: Throwable) {
+            return Prepared.Failed(image)
+        }
+    }
+
+    private fun needsMore(entry: ScanCache.Entry, settings: AppSettings): Boolean {
+        val mode = settings.searchMode
+        if (entry.cropsDone || mode.crops == 0) return false
+        val evidence = EvidenceEngine.evaluateAll(entry.tags, settings.useTraits)
+        return EvidenceEngine.nearMiss(evidence, settings, mode.nearMissFloor)
+    }
+
+    /** Se ejecuta en el hilo de la IA. */
+    private fun analyze(item: Prepared.ToAnalyze, settings: AppSettings): ScanCache.Entry {
+        val mode = settings.searchMode
+        val previous = item.previous
+        val frames = item.frames
+        val tags = previous?.tags?.copyOf() ?: FloatArray(TrackedTags.all.size)
+        fun absorb(bitmap: Bitmap) {
+            val r = tagger.score(bitmap)
+            for (k in tags.indices) tags[k] = max(tags[k], r[k])
+        }
+        fun bestScore(): Float =
+            EvidenceEngine.best(EvidenceEngine.evaluateAll(tags, settings.useTraits), settings)?.score ?: 0f
+
+        var analyzed = previous?.frames ?: 0
+        if (previous == null) {
+            absorb(frames.first())
+            analyzed = 1
+            // Más fotogramas del GIF solo si hay indicios (en modo exhaustivo, siempre).
+            for (k in 1 until frames.size) {
+                val score = bestScore()
+                if (score >= settings.threshold) break
+                if (mode != SearchMode.THOROUGH && score < mode.nearMissFloor) break
+                absorb(frames[k])
+                analyzed++
+            }
+        }
+
+        var cropsDone = previous?.cropsDone ?: false
+        if (!cropsDone && mode.crops > 0) {
+            val evidence = EvidenceEngine.evaluateAll(tags, settings.useTraits)
+            if (EvidenceEngine.nearMiss(evidence, settings, mode.nearMissFloor)) {
                 cropsDone = true
-                for (crop in ImageTools.crops(frames.first())) {
+                for (crop in ImageTools.crops(frames.first(), mode.crops)) {
                     try {
                         absorb(crop)
                     } finally {
                         crop.recycle()
                     }
-                    val evidence = EvidenceEngine.evaluateAll(tags, settings.useTraits)
-                    if (EvidenceEngine.confidence(evidence, settings.copy(showDoubtful = false)) != null) break
+                    if (bestScore() >= settings.threshold) break
                 }
             }
-
-            val evidence = EvidenceEngine.evaluateAll(tags, settings.useTraits)
-            val interesting = (EvidenceEngine.best(evidence, settings)?.score ?: 0f) >= SHA_FLOOR
-            return ScanCache.Entry(
-                tags = tags,
-                frames = analyzed,
-                cropsDone = cropsDone || (previous?.cropsDone ?: false),
-                dHash = previous?.dHash?.takeIf { it != 0L } ?: ImageTools.dHash(frames.first()),
-                sha = previous?.sha ?: if (interesting) runCatching { ImageTools.sha256(resolver, image.uri) }.getOrNull() else null,
-            )
-        } finally {
-            frames.forEach { it.recycle() }
         }
+
+        val interesting = bestScore() >= SHA_FLOOR
+        val resolver = context.contentResolver
+        return ScanCache.Entry(
+            tags = tags,
+            frames = analyzed,
+            cropsDone = cropsDone,
+            dHash = previous?.dHash?.takeIf { it != 0L } ?: ImageTools.dHash(frames.first()),
+            sha = previous?.sha
+                ?: if (interesting) runCatching { ImageTools.sha256(resolver, item.image.uri) }.getOrNull() else null,
+        )
     }
 
+    private fun previewSide(mode: SearchMode) = if (mode == SearchMode.THOROUGH) 768 else 512
+
     private companion object {
-        /** Tamaño de decodificación: suficiente para el modelo (448) y los recortes. */
-        const val DECODE_SIDE = 672
-        /** Con esta confianza no hace falta mirar más fotogramas. */
-        const val CONFIDENT = 0.95f
+        /** Hilos que preparan imágenes mientras la IA trabaja. */
+        const val PREP_WORKERS = 2
+        const val QUEUE_SIZE = 6
+        /** Proporción mínima de píxeles turquesa o rojos para pasar el filtro (0,4 %). */
+        const val COLOR_MIN = 0.004f
         /** Solo se calcula el SHA-256 (lento) de imágenes que podrían interesar. */
         const val SHA_FLOOR = 0.2f
+        const val CHECKPOINT_EVERY = 200
+        const val PROGRESS_EVERY = 5
     }
 }

@@ -11,6 +11,7 @@ import com.animeorganizer.data.Candidate
 import com.animeorganizer.data.Confidence
 import com.animeorganizer.data.DuplicateKind
 import com.animeorganizer.data.Fingerprint
+import com.animeorganizer.data.FolderInfo
 import com.animeorganizer.data.ImageResult
 import com.animeorganizer.data.MediaRepository
 import com.animeorganizer.data.MoveReport
@@ -34,13 +35,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 sealed interface ModelStatus {
-    data object Loading : ModelStatus
+    data class Loading(val message: String = "Preparando el modelo…") : ModelStatus
     data object Ready : ModelStatus
     data class Failed(val message: String) : ModelStatus
 }
 
 data class UiState(
-    val model: ModelStatus = ModelStatus.Loading,
+    val model: ModelStatus = ModelStatus.Loading(),
+    /** Motor de IA elegido para este celular y su velocidad medida. */
+    val engine: String? = null,
+    val engineMs: Long = 0,
+    /** Carpetas con imágenes (null = todavía no se leyeron). */
+    val folders: List<FolderInfo>? = null,
     val settings: AppSettings = AppSettings(),
     val scanning: Boolean = false,
     val progress: ScanProgress? = null,
@@ -59,6 +65,10 @@ data class UiState(
         get() = candidates.filter { it.uri in selected }
 
     fun count(confidence: Confidence) = candidates.count { it.confidence == confidence }
+
+    /** Imágenes que se van a revisar con las carpetas elegidas. */
+    val imagesToScan: Int?
+        get() = folders?.filter { it.path !in settings.excludedFolders }?.sumOf { it.count }
 
     val duplicateCount: Int
         get() = candidates.count { it.duplicate != DuplicateKind.NONE }
@@ -79,7 +89,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var rebuildJob: Job? = null
 
     private val memoryLoad = viewModelScope.async(Dispatchers.IO) {
-        cache.load().also { m -> _state.update { it.copy(memoryCount = m.count { e -> e.value.frames > 0 }) } }
+        cache.load().also { m -> _state.update { it.copy(memoryCount = m.count { e -> e.value.analyzed }) } }
     }
 
     // Resultados crudos de todas las imágenes analizadas en el último escaneo.
@@ -101,11 +111,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadModel() {
         if (tagger != null) return
-        _state.update { it.copy(model = ModelStatus.Loading) }
+        _state.update { it.copy(model = ModelStatus.Loading()) }
         viewModelScope.launch {
             try {
-                tagger = withContext(Dispatchers.IO) { Tagger.load(getApplication<Application>()) }
-                _state.update { it.copy(model = ModelStatus.Ready) }
+                val t = withContext(Dispatchers.IO) {
+                    Tagger.load(getApplication<Application>()) { msg ->
+                        _state.update { it.copy(model = ModelStatus.Loading(msg)) }
+                    }
+                }
+                tagger = t
+                _state.update { it.copy(model = ModelStatus.Ready, engine = t.backend.label, engineMs = t.msPerImage) }
             } catch (e: Throwable) {
                 _state.update { it.copy(model = ModelStatus.Failed(e.message ?: e.javaClass.simpleName)) }
             }
@@ -134,6 +149,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         scanJob = viewModelScope.launch {
+            if (!settings.foldersInitialized) loadFolders()
+            val settings = _state.value.settings
             val memory = memoryLoad.await()
             val engine = ScanEngine(getApplication<Application>(), t, memory)
             try {
@@ -141,10 +158,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     settings,
                     onProgress = { p -> _state.update { it.copy(progress = p) } },
                     onResult = ::onResult,
+                    onCheckpoint = {
+                        cache.save(memory)
+                        _state.update { it.copy(memoryCount = memory.count { e -> e.value.analyzed }) }
+                    },
                 )
                 synchronized(lock) { fingerprints = output.fingerprints }
                 _state.update { it.copy(scanning = false, progress = null, summary = output.summary) }
                 rebuild() // Ahora se conocen las huellas de la carpeta de destino.
+                loadFolders()
             } catch (e: CancellationException) {
                 _state.update {
                     it.copy(
@@ -159,7 +181,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
                     cache.save(memory)
                 }
-                _state.update { it.copy(memoryCount = memory.count { e -> e.value.frames > 0 }) }
+                _state.update { it.copy(memoryCount = memory.count { e -> e.value.analyzed }) }
             }
         }
     }
@@ -213,6 +235,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(memoryCount = 0, candidates = emptyList(), summary = null) }
             showMessage("Memoria borrada. El próximo escaneo analiza todo de nuevo.")
         }
+    }
+
+    // ---------- Carpetas ----------
+
+    /** Lee las carpetas con imágenes (requiere permiso de lectura). */
+    fun refreshFolders() {
+        viewModelScope.launch { loadFolders() }
+    }
+
+    private suspend fun loadFolders() {
+        val folders = withContext(Dispatchers.IO) {
+            runCatching { MediaRepository.folders(MediaRepository.queryImages(getApplication<Application>())) }
+                .getOrNull()
+        } ?: return
+        _state.update { it.copy(folders = folders) }
+        // La primera vez se excluyen las fotos de la cámara: casi nunca tienen anime.
+        if (!_state.value.settings.foldersInitialized) {
+            updateSettings { s ->
+                s.copy(
+                    excludedFolders = s.excludedFolders + folders.filter { it.isCamera }.map { it.path },
+                    foldersInitialized = true,
+                )
+            }
+        }
+    }
+
+    fun setFolderIncluded(path: String, included: Boolean) = updateSettings { s ->
+        s.copy(excludedFolders = if (included) s.excludedFolders - path else s.excludedFolders + path)
+    }
+
+    fun setAllFoldersIncluded(included: Boolean) = updateSettings { s ->
+        s.copy(excludedFolders = if (included) emptySet() else _state.value.folders.orEmpty().map { it.path }.toSet())
     }
 
     // ---------- Selección y ajustes ----------

@@ -17,7 +17,18 @@ object MediaRepository {
     fun isInTarget(image: MediaImage): Boolean =
         normalize(image.relativePath).equals(TARGET_RELATIVE_PATH, ignoreCase = true)
 
-    private fun normalize(path: String) = path.trimEnd('/') + "/"
+    fun normalize(path: String) = path.trimEnd('/') + "/"
+
+    /** Carpetas con imágenes, de la que tiene más a la que tiene menos (sin la de destino). */
+    fun folders(images: List<MediaImage>): List<FolderInfo> =
+        images.filterNot(::isInTarget)
+            .groupingBy { normalize(it.relativePath) }
+            .eachCount()
+            .map { (path, count) -> FolderInfo(path, count) }
+            .sortedByDescending { it.count }
+
+    fun isExcluded(image: MediaImage, excluded: Set<String>): Boolean =
+        excluded.isNotEmpty() && normalize(image.relativePath) in excluded
 
     /** Todas las imágenes JPG, PNG, WebP y GIF que MediaStore permite leer. */
     fun queryImages(context: Context): List<MediaImage> {

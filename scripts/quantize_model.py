@@ -259,12 +259,28 @@ def main():
 
     if passed:
         mb, label, path = min(passed)
-        shutil.copy(path, out)
         print(f"ELEGIDO: {label} ({mb:.0f} MB)")
     else:
-        shutil.copy(fp32, out)
+        path = fp32
         print("AVISO: ningún método mantuvo la precisión; se usa el modelo original.")
+    fix_batch_size(path, out)
     shutil.rmtree(workdir, ignore_errors=True)
+
+
+def fix_batch_size(src, dst):
+    """
+    La app analiza de a una imagen: fijar el lote en 1 permite que el acelerador
+    del celular (NNAPI) ejecute el modelo, ya que no admite tamaños variables.
+    """
+    model = onnx.load(src)
+    for value in list(model.graph.input) + list(model.graph.output):
+        dims = value.type.tensor_type.shape.dim
+        if len(dims) > 0 and not dims[0].HasField("dim_value"):
+            dims[0].ClearField("dim_param")
+            dims[0].dim_value = 1
+    onnx.save(model, dst)
+    sess = ort.InferenceSession(dst, providers=["CPUExecutionProvider"])
+    print(f"Entrada final: {sess.get_inputs()[0].shape}, salida: {sess.get_outputs()[0].shape}")
 
 
 if __name__ == "__main__":
