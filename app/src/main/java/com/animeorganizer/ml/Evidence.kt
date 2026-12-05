@@ -1,0 +1,84 @@
+package com.animeorganizer.ml
+
+import com.animeorganizer.data.AnimeCharacter
+import com.animeorganizer.data.AppSettings
+import com.animeorganizer.data.Confidence
+import com.animeorganizer.data.Evidence
+import kotlin.math.max
+import kotlin.math.sqrt
+
+/** Etiquetas del modelo que la app sigue: personajes y sus rasgos. */
+object TrackedTags {
+    val all: List<String> = buildList {
+        AnimeCharacter.entries.forEach { c ->
+            add(c.tag)
+            addAll(c.traits.colors)
+            addAll(c.traits.styles)
+            addAll(c.traits.extras)
+        }
+    }.distinct()
+
+    private val index: Map<String, Int> = all.withIndex().associate { it.value to it.index }
+
+    fun indexOf(tag: String): Int = index.getValue(tag)
+
+    /** Si cambia la lista, la memoria de escaneo deja de ser válida. */
+    val signature: String = all.joinToString(",")
+}
+
+/**
+ * Decide si una imagen contiene a cada personaje combinando dos fuentes:
+ *  1. La etiqueta del personaje (la más confiable).
+ *  2. Sus rasgos visuales (color de pelo + peinado + detalles), útil en fan art,
+ *     chibi, 3D o estilos poco comunes. Como puede confundirse con personajes
+ *     parecidos, su puntuación se limita para que nunca cuente como "segura".
+ */
+object EvidenceEngine {
+    /** Puntuación máxima que puede dar la detección por rasgos. */
+    const val TRAIT_CAP = 0.80f
+    /** Desde esta puntuación (por etiqueta directa) una coincidencia es "segura". */
+    const val SURE_SCORE = 0.85f
+    /** Las dudosas son las que llegan a esta fracción del umbral. */
+    const val DOUBTFUL_FRACTION = 0.6f
+
+    private fun p(tags: FloatArray, tag: String) = tags[TrackedTags.indexOf(tag)]
+
+    fun evaluate(tags: FloatArray, character: AnimeCharacter, useTraits: Boolean): Evidence {
+        val direct = p(tags, character.tag)
+        if (!useTraits) return Evidence(direct, viaTraits = false)
+        val rule = character.traits
+        val color = rule.colors.maxOf { p(tags, it) }
+        val style = rule.styles.maxOf { p(tags, it) }
+        // Promedio de los 3 detalles más fuertes: no exige que estén todos.
+        val extras = rule.extras.map { p(tags, it) }.sortedDescending().take(3).average().toFloat()
+        val traits = (sqrt(color * style) * (0.7f + 0.3f * extras)).coerceAtMost(TRAIT_CAP)
+        return if (traits > direct) Evidence(traits, viaTraits = true) else Evidence(direct, viaTraits = false)
+    }
+
+    fun evaluateAll(tags: FloatArray, useTraits: Boolean): Array<Evidence> =
+        Array(AnimeCharacter.entries.size) { evaluate(tags, AnimeCharacter.entries[it], useTraits) }
+
+    /** Mejor puntuación entre los personajes activados. */
+    fun best(evidence: Array<Evidence>, settings: AppSettings): Evidence? =
+        settings.enabled.map { evidence[it.ordinal] }.maxByOrNull { it.score }
+
+    fun confidence(evidence: Array<Evidence>, settings: AppSettings): Confidence? {
+        val best = best(evidence, settings) ?: return null
+        val t = settings.threshold
+        return when {
+            best.score >= t && !best.viaTraits && best.score >= max(t, SURE_SCORE) -> Confidence.SURE
+            best.score >= t -> Confidence.LIKELY
+            settings.showDoubtful && best.score >= t * DOUBTFUL_FRACTION -> Confidence.DOUBTFUL
+            else -> null
+        }
+    }
+
+    /**
+     * Con análisis automático, se revisan recortes solo si la imagen completa
+     * quedó "cerca": hay algo del personaje, pero no alcanza.
+     */
+    fun nearMiss(evidence: Array<Evidence>, settings: AppSettings): Boolean {
+        val score = best(evidence, settings)?.score ?: return false
+        return score >= 0.15f && score < settings.threshold
+    }
+}

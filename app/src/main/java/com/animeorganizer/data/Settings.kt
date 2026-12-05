@@ -2,14 +2,23 @@ package com.animeorganizer.data
 
 import android.content.Context
 
+enum class DeepMode(val label: String, val description: String) {
+    AUTO("Auto", "Revisa recortes solo cuando una imagen queda cerca de coincidir."),
+    ALWAYS("Siempre", "Revisa recortes en toda imagen que no coincida. Mucho más lento."),
+    NEVER("Nunca", "Solo la imagen completa. Lo más rápido."),
+}
+
 data class AppSettings(
     /** Confianza mínima (0–1) para considerar que aparece un personaje. */
     val threshold: Float = DEFAULT_THRESHOLD,
-    /** Si no se encuentra en la imagen completa, analizar recortes (más lento). */
-    val deepScan: Boolean = false,
+    val enabled: Set<AnimeCharacter> = AnimeCharacter.entries.toSet(),
+    /** Reconocer también por rasgos (colores, peinado, accesorios). */
+    val useTraits: Boolean = true,
+    /** Mostrar las imágenes que quedaron cerca del umbral, sin marcarlas. */
+    val showDoubtful: Boolean = true,
+    val deepMode: DeepMode = DeepMode.AUTO,
     /** Cuántos fotogramas de cada GIF animado se analizan. */
     val gifFrames: Int = 6,
-    val enabled: Set<AnimeCharacter> = AnimeCharacter.entries.toSet(),
 ) {
     companion object {
         const val DEFAULT_THRESHOLD = 0.60f
@@ -21,17 +30,22 @@ class SettingsStore(context: Context) {
 
     fun load(): AppSettings = AppSettings(
         threshold = prefs.getFloat("threshold", AppSettings.DEFAULT_THRESHOLD),
-        deepScan = prefs.getBoolean("deepScan", false),
-        gifFrames = prefs.getInt("gifFrames", 6),
         enabled = AnimeCharacter.entries.filter { prefs.getBoolean("char_${it.name}", true) }.toSet(),
+        useTraits = prefs.getBoolean("useTraits", true),
+        showDoubtful = prefs.getBoolean("showDoubtful", true),
+        deepMode = runCatching { DeepMode.valueOf(prefs.getString("deepMode", null) ?: "AUTO") }
+            .getOrDefault(DeepMode.AUTO),
+        gifFrames = prefs.getInt("gifFrames", 6),
     )
 
-    fun save(settings: AppSettings) {
+    fun save(s: AppSettings) {
         prefs.edit().apply {
-            putFloat("threshold", settings.threshold)
-            putBoolean("deepScan", settings.deepScan)
-            putInt("gifFrames", settings.gifFrames)
-            AnimeCharacter.entries.forEach { putBoolean("char_${it.name}", it in settings.enabled) }
+            putFloat("threshold", s.threshold)
+            AnimeCharacter.entries.forEach { putBoolean("char_${it.name}", it in s.enabled) }
+            putBoolean("useTraits", s.useTraits)
+            putBoolean("showDoubtful", s.showDoubtful)
+            putString("deepMode", s.deepMode.name)
+            putInt("gifFrames", s.gifFrames)
         }.apply()
     }
 }

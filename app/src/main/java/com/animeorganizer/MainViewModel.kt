@@ -8,17 +8,24 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.animeorganizer.data.AppSettings
 import com.animeorganizer.data.Candidate
+import com.animeorganizer.data.Confidence
 import com.animeorganizer.data.DuplicateKind
+import com.animeorganizer.data.Fingerprint
+import com.animeorganizer.data.ImageResult
 import com.animeorganizer.data.MediaRepository
 import com.animeorganizer.data.MoveReport
+import com.animeorganizer.data.MovedImage
+import com.animeorganizer.data.ScanCache
 import com.animeorganizer.data.ScanProgress
 import com.animeorganizer.data.ScanSummary
 import com.animeorganizer.data.SettingsStore
 import com.animeorganizer.ml.Tagger
+import com.animeorganizer.scan.CandidateBuilder
 import com.animeorganizer.scan.ScanEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,13 +46,22 @@ data class UiState(
     val progress: ScanProgress? = null,
     val summary: ScanSummary? = null,
     val candidates: List<Candidate> = emptyList(),
+    /** Puede incluir imágenes que ahora no se muestran: se recuerda la elección. */
     val selected: Set<Uri> = emptySet(),
+    /** Imágenes cuyo análisis está guardado en memoria. */
+    val memoryCount: Int = 0,
     val moving: Boolean = false,
     val moveReport: MoveReport? = null,
+    val canUndo: Boolean = false,
     val message: String? = null,
 ) {
     val selectedCandidates: List<Candidate>
-        get() = candidates.filter { it.image.uri in selected }
+        get() = candidates.filter { it.uri in selected }
+
+    fun count(confidence: Confidence) = candidates.count { it.confidence == confidence }
+
+    val duplicateCount: Int
+        get() = candidates.count { it.duplicate != DuplicateKind.NONE }
 }
 
 /**
@@ -54,12 +70,30 @@ data class UiState(
  */
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val store = SettingsStore(app)
+    private val cache = ScanCache(app)
     private val _state = MutableStateFlow(UiState(settings = store.load()))
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var tagger: Tagger? = null
     private var scanJob: Job? = null
+    private var rebuildJob: Job? = null
+
+    private val memoryLoad = viewModelScope.async(Dispatchers.IO) {
+        cache.load().also { m -> _state.update { it.copy(memoryCount = m.count { e -> e.value.frames > 0 }) } }
+    }
+
+    // Resultados crudos de todas las imágenes analizadas en el último escaneo.
+    private val lock = Any()
+    private val results = ArrayList<ImageResult>()
+    private var fingerprints: List<Fingerprint> = emptyList()
+    private var builder: CandidateBuilder? = null
+    /** Imágenes que ya aparecieron como candidatas: no se vuelven a marcar solas. */
+    private val seen = HashSet<Uri>()
+
+    private enum class WriteAction { MOVE, UNDO }
+    private var pendingAction: WriteAction? = null
     private var pendingMove: List<Candidate> = emptyList()
+    private var lastMoved: List<MovedImage> = emptyList()
 
     init {
         loadModel()
@@ -78,105 +112,217 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- Escaneo ----------
+
     fun startScan() {
         val t = tagger ?: return showMessage("El reconocimiento todavía no está listo.")
         if (scanJob?.isActive == true) return
         val settings = _state.value.settings
         if (settings.enabled.isEmpty()) return showMessage("Activá al menos un personaje en Configurar.")
 
+        rebuildJob?.cancel()
+        synchronized(lock) {
+            results.clear()
+            seen.clear()
+            fingerprints = emptyList()
+            builder = CandidateBuilder(settings, emptyList())
+        }
         _state.update {
             it.copy(
-                scanning = true, candidates = emptyList(), selected = emptySet(),
-                summary = null, moveReport = null, progress = ScanProgress("Buscando imágenes…", 0, 0, 0),
+                scanning = true, candidates = emptyList(), summary = null, moveReport = null,
+                progress = ScanProgress("Preparando…", 0, 0),
             )
         }
         scanJob = viewModelScope.launch {
+            val memory = memoryLoad.await()
+            val engine = ScanEngine(getApplication<Application>(), t, memory)
             try {
-                val summary = ScanEngine(getApplication<Application>(), t).run(
+                val output = engine.run(
                     settings,
                     onProgress = { p -> _state.update { it.copy(progress = p) } },
-                    onFound = { c ->
-                        _state.update {
-                            it.copy(
-                                candidates = it.candidates + c,
-                                // Los duplicados aparecen, pero sin marcar.
-                                selected = if (c.duplicate == DuplicateKind.NONE) it.selected + c.image.uri else it.selected,
-                            )
-                        }
-                    },
+                    onResult = ::onResult,
                 )
-                _state.update { it.copy(scanning = false, progress = null, summary = summary) }
+                synchronized(lock) { fingerprints = output.fingerprints }
+                _state.update { it.copy(scanning = false, progress = null, summary = output.summary) }
+                rebuild() // Ahora se conocen las huellas de la carpeta de destino.
             } catch (e: CancellationException) {
                 _state.update {
                     it.copy(
                         scanning = false, progress = null,
-                        summary = ScanSummary(it.progress?.done ?: 0, it.candidates.size, 0, 0, cancelled = true),
+                        summary = ScanSummary(it.progress?.done ?: 0, 0, 0, 0, 0, cancelled = true),
                     )
                 }
                 throw e
             } catch (e: Throwable) {
                 _state.update { it.copy(scanning = false, progress = null, message = "Error al escanear: ${e.message}") }
+            } finally {
+                withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                    cache.save(memory)
+                }
+                _state.update { it.copy(memoryCount = memory.count { e -> e.value.frames > 0 }) }
             }
         }
     }
 
+    private fun onResult(result: ImageResult) {
+        val candidate = synchronized(lock) {
+            results += result
+            builder?.add(result)
+        } ?: return
+        val isNew = synchronized(lock) { seen.add(candidate.uri) }
+        _state.update {
+            it.copy(
+                candidates = it.candidates + candidate,
+                selected = if (isNew && autoSelect(candidate)) it.selected + candidate.uri else it.selected,
+            )
+        }
+    }
+
+    private fun autoSelect(c: Candidate) =
+        c.confidence != Confidence.DOUBTFUL && c.duplicate == DuplicateKind.NONE
+
     fun cancelScan() {
         scanJob?.cancel()
     }
+
+    /** Vuelve a aplicar los ajustes a los resultados, sin usar el modelo. */
+    private fun rebuild() {
+        rebuildJob?.cancel()
+        val settings = _state.value.settings
+        rebuildJob = viewModelScope.launch(Dispatchers.Default) {
+            val (list, newOnes) = synchronized(lock) {
+                val b = CandidateBuilder(settings, fingerprints)
+                builder = b
+                val list = results.mapNotNull { b.add(it) }
+                val newOnes = list.filter { seen.add(it.uri) && autoSelect(it) }.map { it.uri }
+                list to newOnes
+            }
+            _state.update { it.copy(candidates = list, selected = it.selected + newOnes) }
+        }
+    }
+
+    fun clearMemory() {
+        if (_state.value.scanning) return
+        viewModelScope.launch {
+            val memory = memoryLoad.await()
+            withContext(Dispatchers.IO) {
+                memory.clear()
+                cache.clear()
+            }
+            synchronized(lock) { results.clear() }
+            _state.update { it.copy(memoryCount = 0, candidates = emptyList(), summary = null) }
+            showMessage("Memoria borrada. El próximo escaneo analiza todo de nuevo.")
+        }
+    }
+
+    // ---------- Selección y ajustes ----------
 
     fun toggle(uri: Uri) = _state.update {
         it.copy(selected = if (uri in it.selected) it.selected - uri else it.selected + uri)
     }
 
     fun select(candidates: List<Candidate>, value: Boolean) = _state.update { s ->
-        val uris = candidates.map { it.image.uri }.toSet()
+        val uris = candidates.map { it.uri }.toSet()
         s.copy(selected = if (value) s.selected + uris else s.selected - uris)
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        val before = _state.value.settings
         _state.update { it.copy(settings = transform(it.settings)) }
-        store.save(_state.value.settings)
+        val after = _state.value.settings
+        store.save(after)
+        val affectsResults = before.threshold != after.threshold || before.enabled != after.enabled ||
+            before.useTraits != after.useTraits || before.showDoubtful != after.showDoubtful
+        if (affectsResults && !_state.value.scanning) rebuild()
     }
+
+    // ---------- Mover y deshacer ----------
 
     /** Prepara el diálogo del sistema que pide permiso para mover las imágenes. */
     fun prepareMove(): IntentSenderRequest? {
         val items = _state.value.selectedCandidates
         if (items.isEmpty()) {
-            showMessage("No hay imágenes seleccionadas.")
+            showMessage("No hay imágenes marcadas.")
             return null
         }
         if (items.size > MAX_MOVE_BATCH) {
-            showMessage("Seleccioná hasta $MAX_MOVE_BATCH imágenes por vez.")
+            showMessage("Marcá hasta $MAX_MOVE_BATCH imágenes por vez.")
             return null
         }
+        pendingAction = WriteAction.MOVE
         pendingMove = items
-        val request = MediaStore.createWriteRequest(
-            getApplication<Application>().contentResolver, items.map { it.image.uri },
-        )
+        return writeRequest(items.map { it.uri })
+    }
+
+    fun prepareUndo(): IntentSenderRequest? {
+        if (lastMoved.isEmpty()) return null
+        pendingAction = WriteAction.UNDO
+        return writeRequest(lastMoved.map { it.uri })
+    }
+
+    private fun writeRequest(uris: List<Uri>): IntentSenderRequest {
+        val request = MediaStore.createWriteRequest(getApplication<Application>().contentResolver, uris)
         return IntentSenderRequest.Builder(request.intentSender).build()
     }
 
     fun onWriteResult(granted: Boolean) {
+        val action = pendingAction
+        pendingAction = null
+        if (!granted || action == null) return showMessage("Operación cancelada.")
+        when (action) {
+            WriteAction.MOVE -> performMove()
+            WriteAction.UNDO -> performUndo()
+        }
+    }
+
+    private fun performMove() {
         val items = pendingMove
         pendingMove = emptyList()
-        if (!granted || items.isEmpty()) return showMessage("No se movió ninguna imagen.")
-
-        _state.update { it.copy(moving = true, moveReport = null) }
+        _state.update { it.copy(moving = true, moveReport = null, canUndo = false) }
         viewModelScope.launch {
-            val moved = HashSet<Uri>()
+            val moved = ArrayList<MovedImage>()
             withContext(Dispatchers.IO) {
                 for (c in items) {
-                    if (MediaRepository.moveToTarget(getApplication<Application>(), c.image)) moved += c.image.uri
+                    if (MediaRepository.moveToTarget(getApplication<Application>(), c.image)) {
+                        moved += MovedImage(c.uri, c.image.relativePath, c.image.name)
+                    }
                 }
             }
+            val movedUris = moved.map { it.uri }.toSet()
+            synchronized(lock) {
+                // Lo movido pasa a ser parte de la carpeta: sirve para detectar duplicados.
+                fingerprints = fingerprints + results.filter { it.image.uri in movedUris }
+                    .map { Fingerprint(it.sha, it.dHash, it.image.name) }
+                results.removeAll { it.image.uri in movedUris }
+            }
+            lastMoved = moved
             _state.update {
                 it.copy(
                     moving = false,
                     moveReport = MoveReport(moved = moved.size, failed = items.size - moved.size),
-                    candidates = it.candidates.filterNot { c -> c.image.uri in moved },
-                    selected = it.selected - moved,
+                    canUndo = moved.isNotEmpty(),
+                    candidates = it.candidates.filterNot { c -> c.uri in movedUris },
+                    selected = it.selected - movedUris,
                 )
             }
+        }
+    }
+
+    private fun performUndo() {
+        val items = lastMoved
+        lastMoved = emptyList()
+        _state.update { it.copy(moving = true, canUndo = false) }
+        viewModelScope.launch {
+            var restored = 0
+            withContext(Dispatchers.IO) {
+                for (m in items) {
+                    if (MediaRepository.moveTo(getApplication<Application>(), m.uri, m.originalPath, m.originalName)) restored++
+                }
+            }
+            _state.update {
+                it.copy(moving = false, moveReport = MoveReport(restored, items.size - restored, undone = true))
+            }
+            showMessage("Se devolvieron $restored imágenes a su lugar. Escaneá de nuevo para verlas.")
         }
     }
 

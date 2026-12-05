@@ -1,5 +1,9 @@
 package com.animeorganizer.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -29,6 +33,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.animeorganizer.MainViewModel
+import com.animeorganizer.data.MediaRepository
 
 enum class Tab(val label: String, val icon: ImageVector) {
     SCAN("Escanear", Icons.Filled.Search),
@@ -41,7 +46,9 @@ enum class Tab(val label: String, val icon: ImageVector) {
 fun AppRoot(vm: MainViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(Tab.SCAN) }
+    var reviewFilter by rememberSaveable { mutableStateOf(ReviewFilter.ALL) }
     val snackbar = remember { SnackbarHostState() }
+    val selectedCount = state.selectedCandidates.size
 
     LaunchedEffect(state.message) {
         state.message?.let {
@@ -50,8 +57,15 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
+    val subtitle = when (tab) {
+        Tab.SCAN -> "Encontrá a Miku y Teto en tu galería"
+        Tab.REVIEW -> "${state.candidates.size.grouped()} resultados · ${selectedCount.grouped()} marcadas"
+        Tab.ORGANIZE -> "Destino: ${MediaRepository.TARGET_DISPLAY}"
+        Tab.SETTINGS -> "Ajustes del reconocimiento"
+    }
+
     Scaffold(
-        topBar = { BrandHeader() },
+        topBar = { BrandHeader(subtitle) },
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             NavigationBar {
@@ -63,10 +77,10 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                         icon = {
                             val count = when (t) {
                                 Tab.REVIEW -> state.candidates.size
-                                Tab.ORGANIZE -> state.selected.size
+                                Tab.ORGANIZE -> selectedCount
                                 else -> 0
                             }
-                            BadgedBox(badge = { if (count > 0) Badge { Text(count.toString()) } }) {
+                            BadgedBox(badge = { if (count > 0) Badge { Text(if (count > 999) "999+" else "$count") } }) {
                                 Icon(t.icon, contentDescription = t.label)
                             }
                         },
@@ -76,11 +90,26 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
         },
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
-            when (tab) {
-                Tab.SCAN -> ScanScreen(state, vm, onReview = { tab = Tab.REVIEW })
-                Tab.REVIEW -> ReviewScreen(state, vm, onOrganize = { tab = Tab.ORGANIZE })
-                Tab.ORGANIZE -> OrganizeScreen(state, vm)
-                Tab.SETTINGS -> SettingsScreen(state, vm)
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "tab",
+            ) { current ->
+                when (current) {
+                    Tab.SCAN -> ScanScreen(state, vm, onReview = { filter ->
+                        reviewFilter = filter
+                        tab = Tab.REVIEW
+                    })
+                    Tab.REVIEW -> ReviewScreen(
+                        state, vm,
+                        filter = reviewFilter,
+                        onFilter = { reviewFilter = it },
+                        onOrganize = { tab = Tab.ORGANIZE },
+                        onScan = { tab = Tab.SCAN },
+                    )
+                    Tab.ORGANIZE -> OrganizeScreen(state, vm, onReview = { tab = Tab.REVIEW })
+                    Tab.SETTINGS -> SettingsScreen(state, vm)
+                }
             }
         }
     }

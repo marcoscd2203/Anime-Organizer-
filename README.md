@@ -1,29 +1,38 @@
-# Anime Organizer 0.3
+# Anime Organizer 0.4
 
 App Android (11 o superior) que encuentra imágenes de **Hatsune Miku** y **Kasane Teto** en el
 teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Teto`.
 
-> Estado: código completo en Kotlin, **todavía no compilado ni probado en un teléfono**.
+> Estado: compila en GitHub Actions; **todavía no probado en un teléfono**.
 
 ## Cómo funciona
 
+### Motor de búsqueda inteligente
 - **Modelo:** WD v1.4 ConvNext v2 (SmilingWolf, Apache-2.0) en ONNX Runtime. Analiza cada imagen
   sin conexión; la app no tiene permiso de Internet.
-- **Escanear:** lee las imágenes JPG, PNG, WebP y GIF que Android indexa (MediaStore). El escaneo
-  muestra progreso, se puede cancelar y sigue funcionando aunque gires la pantalla.
-- **GIF animados:** se analizan varios fotogramas repartidos (6 por defecto, configurable de 1 a 12).
-- **Análisis profundo (opcional):** si no encuentra al personaje en la imagen completa, revisa 5
-  recortes. Sirve para grupos, pero es hasta 6 veces más lento.
-- **Revisar:** cuadrícula con miniaturas, puntuación separada para Miku y Teto, y filtros
-  (Todas, Miku, Teto, Juntas, Duplicadas).
-- **Duplicados:** copias exactas (SHA-256) e imágenes casi iguales (huella perceptual dHash),
-  comparadas también con lo que ya está en la carpeta de destino. Aparecen sin marcar; nunca se
-  borran.
-- **Organizar:** Android pide confirmación y el archivo original se **mueve** sin recomprimir:
-  conserva resolución, calidad y formato. Si ya existe un archivo con el mismo nombre, se agrega
-  un sufijo, por ejemplo `imagen (1).png`.
-- **Configurar:** confianza mínima (60 % por defecto), personajes activados, análisis profundo y
-  fotogramas por GIF.
+- **Dos fuentes de evidencia:** la etiqueta del personaje (`hatsune_miku`, `kasane_teto`) y sus
+  **rasgos** (pelo turquesa + coletas + auriculares, corbata, tatuaje "01"… para Miku; pelo rojo +
+  tirabuzones para Teto). Los rasgos encuentran fan art, chibi y 3D donde la etiqueta falla; se
+  marcan con ≈ y nunca cuentan como "seguras".
+- **Niveles de confianza:** Seguras, Probables y Dudosas (cerca del umbral, se muestran sin marcar).
+- **Recortes automáticos:** solo se revisan recortes de las imágenes que quedaron "cerca" de
+  coincidir (modo Auto). También hay modos Siempre y Nunca.
+- **GIF animados:** varios fotogramas repartidos (6 por defecto, de 1 a 12); se detiene antes si
+  ya está seguro.
+- **Memoria de escaneo:** se guarda lo que la IA vio en cada imagen. Volver a escanear solo analiza
+  las imágenes nuevas o modificadas, y cambiar la sensibilidad actualiza los resultados al instante.
+- **Duplicados:** copias exactas (SHA-256) y casi iguales (dHash), comparadas también con lo que ya
+  está en la carpeta de destino. Se muestran como "Repetidas" y no se marcan solas.
+
+### Interfaz
+- **Escanear:** progreso en anillo con tiempo restante, tira de imágenes recién encontradas y
+  resumen por confianza.
+- **Revisar:** cuadrícula por secciones (Seguras, Probables, Dudosas), filtros (Miku, Teto,
+  Juntas, Repetidas), visor a pantalla completa deslizable y barra flotante de selección.
+- **Organizar:** vista previa, resumen y movimiento con confirmación de Android. El archivo
+  original se mueve sin recomprimir y se puede **deshacer**.
+- **Configurar:** sensibilidad (con el número de resultados en vivo), personajes, rasgos, dudosas,
+  recortes, fotogramas de GIF y memoria de escaneo.
 
 ## Compilar con GitHub Actions (recomendado)
 
@@ -61,4 +70,5 @@ app/src/main/java/com/animeorganizer/
 - Un análisis tarda aproximadamente 1–3 segundos por imagen en el procesador del teléfono.
 - Solo ve imágenes indexadas por Android: no las carpetas con `.nomedia` ni `Android/data`.
 - WebP animados: solo se analiza el primer fotograma.
-- El escaneo se detiene si se cierra la app.
+- El escaneo se detiene si se cierra la app (lo analizado queda en memoria).
+- La detección por rasgos puede confundir personajes parecidos (por eso nunca cuenta como segura).

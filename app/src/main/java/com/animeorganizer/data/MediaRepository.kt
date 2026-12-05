@@ -29,6 +29,7 @@ object MediaRepository {
             MediaStore.Images.Media.VOLUME_NAME,
             MediaStore.Images.Media.MIME_TYPE,
             MediaStore.Images.Media.SIZE,
+            MediaStore.Images.Media.DATE_MODIFIED,
         )
         val result = ArrayList<MediaImage>()
         context.contentResolver.query(
@@ -41,6 +42,7 @@ object MediaRepository {
             val iVolume = c.getColumnIndexOrThrow(MediaStore.Images.Media.VOLUME_NAME)
             val iMime = c.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
             val iSize = c.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
+            val iDate = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
             while (c.moveToNext()) {
                 val mime = c.getString(iMime)?.lowercase() ?: continue
                 if (mime !in SUPPORTED) continue
@@ -54,6 +56,7 @@ object MediaRepository {
                     relativePath = c.getString(iPath) ?: "",
                     mimeType = mime,
                     sizeBytes = c.getLong(iSize),
+                    dateModified = c.getLong(iDate),
                 )
             }
         }
@@ -65,20 +68,23 @@ object MediaRepository {
      * MediaStore: no se recomprime ni se copia. Requiere que el usuario haya
      * aceptado antes la solicitud de `MediaStore.createWriteRequest`.
      */
-    fun moveToTarget(context: Context, image: MediaImage): Boolean {
+    fun moveToTarget(context: Context, image: MediaImage): Boolean =
+        moveTo(context, image.uri, TARGET_RELATIVE_PATH, image.name)
+
+    /** Mueve un archivo a [relativePath]. Si el nombre está ocupado, agrega un sufijo. */
+    fun moveTo(context: Context, uri: Uri, relativePath: String, name: String): Boolean {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.RELATIVE_PATH, TARGET_RELATIVE_PATH)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
         }
-        if (tryUpdate(resolver, image.uri, values)) return true
+        if (tryUpdate(resolver, uri, values)) return true
 
-        // Posible choque con un archivo del mismo nombre: reintentar con sufijo.
-        val dot = image.name.lastIndexOf('.')
-        val base = if (dot > 0) image.name.substring(0, dot) else image.name
-        val ext = if (dot > 0) image.name.substring(dot) else ""
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
         for (i in 1..5) {
             values.put(MediaStore.MediaColumns.DISPLAY_NAME, "$base ($i)$ext")
-            if (tryUpdate(resolver, image.uri, values)) return true
+            if (tryUpdate(resolver, uri, values)) return true
         }
         return false
     }

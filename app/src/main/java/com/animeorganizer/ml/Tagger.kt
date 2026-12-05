@@ -29,7 +29,7 @@ class Tagger private constructor(
     private val session: OrtSession,
     private val inputName: String,
     private val size: Int,
-    /** Posición en la salida del modelo de cada [AnimeCharacter]. */
+    /** Posición en la salida del modelo de cada etiqueta de [TrackedTags.all], o -1 si no existe. */
     private val outputIndex: IntArray,
 ) : Closeable {
 
@@ -40,7 +40,7 @@ class Tagger private constructor(
     private val pixels = IntArray(size * size)
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
-    /** Devuelve la puntuación de cada personaje, indexada por [AnimeCharacter.ordinal]. */
+    /** Devuelve la probabilidad de cada etiqueta de [TrackedTags.all]. */
     @Synchronized
     fun score(source: Bitmap): FloatArray {
         val n = size
@@ -67,7 +67,7 @@ class Tagger private constructor(
             session.run(mapOf(inputName to tensor)).use { result ->
                 @Suppress("UNCHECKED_CAST")
                 val out = (result[0].value as Array<FloatArray>)[0]
-                return FloatArray(outputIndex.size) { out[outputIndex[it]] }
+                return FloatArray(outputIndex.size) { i -> outputIndex[i].let { if (it >= 0) out[it] else 0f } }
             }
         }
     }
@@ -84,11 +84,12 @@ class Tagger private constructor(
         fun load(context: Context): Tagger {
             val modelFile = ensureModelFile(context)
             val tags = readTags(context)
-            val outputIndex = AnimeCharacter.entries.map { character ->
-                val index = tags.indexOf(character.tag)
-                if (index < 0) throw IOException("El modelo no tiene la etiqueta ${character.tag}")
-                index
-            }.toIntArray()
+            AnimeCharacter.entries.forEach { character ->
+                if (character.tag !in tags) throw IOException("El modelo no tiene la etiqueta ${character.tag}")
+            }
+            // Los rasgos que el modelo no conozca simplemente valen 0.
+            val position = tags.withIndex().associate { it.value to it.index }
+            val outputIndex = TrackedTags.all.map { position[it] ?: -1 }.toIntArray()
 
             val env = OrtEnvironment.getEnvironment()
             val session = OrtSession.SessionOptions().use { options ->

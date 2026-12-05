@@ -6,8 +6,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Movie
-import android.graphics.Paint
-import android.graphics.Rect
 import android.net.Uri
 import java.security.MessageDigest
 import kotlin.math.max
@@ -67,22 +65,6 @@ object ImageTools {
         val ch = h * 2 / 3
         val origins = listOf(0 to 0, w - cw to 0, 0 to h - ch, w - cw to h - ch, (w - cw) / 2 to (h - ch) / 2)
         return origins.map { (x, y) -> Bitmap.createBitmap(source, x, y, cw, ch) }
-    }
-
-    /**
-     * Miniatura cuadrada (recorte central) para la vista previa. Usa RGB_565
-     * (la mitad de memoria) porque puede haber miles de resultados en pantalla.
-     */
-    fun thumbnail(source: Bitmap, side: Int): Bitmap {
-        val s = min(source.width, source.height)
-        val x = (source.width - s) / 2
-        val y = (source.height - s) / 2
-        val out = Bitmap.createBitmap(side, side, Bitmap.Config.RGB_565)
-        Canvas(out).apply {
-            drawColor(Color.WHITE)
-            drawBitmap(source, Rect(x, y, x + s, y + s), Rect(0, 0, side, side), Paint(Paint.FILTER_BITMAP_FLAG))
-        }
-        return out
     }
 
     /**

@@ -5,22 +5,29 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -28,18 +35,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.animeorganizer.MainViewModel
 import com.animeorganizer.ModelStatus
 import com.animeorganizer.UiState
 import com.animeorganizer.data.AnimeCharacter
+import com.animeorganizer.data.Confidence
+import com.animeorganizer.data.ScanProgress
+import com.animeorganizer.ui.theme.BrandGradient
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScanScreen(state: UiState, vm: MainViewModel, onReview: () -> Unit) {
+fun ScanScreen(state: UiState, vm: MainViewModel, onReview: (ReviewFilter) -> Unit) {
     val context = LocalContext.current
 
     // Permiso principal según la versión de Android.
@@ -56,7 +70,7 @@ fun ScanScreen(state: UiState, vm: MainViewModel, onReview: () -> Unit) {
         when {
             result[fullPermission] == true -> vm.startScan()
             result.values.any { it } -> {
-                vm.showMessage("Acceso parcial: solo se analizarán las imágenes que elegiste.")
+                vm.showMessage("Acceso parcial: solo se analizan las imágenes que elegiste.")
                 vm.startScan()
             }
             else -> vm.showMessage("Sin permiso para leer imágenes.")
@@ -71,86 +85,207 @@ fun ScanScreen(state: UiState, vm: MainViewModel, onReview: () -> Unit) {
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(16.dp)
+            .animateContentSize(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        ModelCard(state.model, onRetry = vm::loadModel)
+        Hero(state, onScan = { begin() }, onCancel = vm::cancelScan)
 
-        SectionCard("Qué se busca") {
-            AnimeCharacter.entries.forEach { c ->
-                val on = c in state.settings.enabled
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CharacterDot(c, 12)
-                    Spacer(Modifier.width(10.dp))
-                    Text(c.displayName, Modifier.weight(1f), fontWeight = FontWeight.Medium)
-                    Text(
-                        if (on) "Activada" else "Desactivada",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        if (state.model !is ModelStatus.Ready) ModelCard(state.model, onRetry = vm::loadModel)
+
+        // Recién encontradas
+        AnimatedVisibility(state.candidates.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (state.scanning) "Recién encontradas" else "Encontradas",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val recent = remember(state.candidates) { state.candidates.takeLast(20).reversed() }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(recent, key = { it.uri.toString() }) { c ->
+                        Thumbnail(
+                            c.uri, c.image.name,
+                            Modifier
+                                .size(76.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onReview(ReviewFilter.ALL) },
+                        )
+                    }
                 }
             }
-            Text(
-                "Solas, juntas o con otros personajes. Confianza mínima: " +
-                    "${(state.settings.threshold * 100).roundToInt()} %" +
-                    if (state.settings.deepScan) " · análisis profundo" else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
 
-        Button(
-            onClick = { begin() },
-            enabled = state.model == ModelStatus.Ready && !state.scanning && !state.moving,
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth().height(60.dp),
-        ) {
-            Text("Escanear imágenes", style = MaterialTheme.typography.titleMedium)
-        }
-
-        state.progress?.takeIf { state.scanning }?.let { p ->
-            SectionCard(p.phase) {
-                if (p.total > 0) {
-                    LinearProgressIndicator(
-                        progress = { p.done.toFloat() / p.total },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text("${p.done} de ${p.total} · ${p.found} encontradas")
-                } else {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+        // Resumen por confianza
+        if (state.candidates.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatTile("Seguras", state.count(Confidence.SURE), confidenceColor(Confidence.SURE), Modifier.weight(1f)) {
+                    onReview(ReviewFilter.ALL)
                 }
-                OutlinedButton(onClick = vm::cancelScan) { Text("Cancelar") }
+                StatTile("Probables", state.count(Confidence.LIKELY), confidenceColor(Confidence.LIKELY), Modifier.weight(1f)) {
+                    onReview(ReviewFilter.ALL)
+                }
+                StatTile("Dudosas", state.count(Confidence.DOUBTFUL), confidenceColor(Confidence.DOUBTFUL), Modifier.weight(1f)) {
+                    onReview(ReviewFilter.ALL)
+                }
+                StatTile("Repetidas", state.duplicateCount, MaterialTheme.colorScheme.outline, Modifier.weight(1f)) {
+                    onReview(ReviewFilter.DUPLICATES)
+                }
             }
         }
 
         state.summary?.let { s ->
-            SectionCard(if (s.cancelled) "Escaneo cancelado" else "Escaneo terminado") {
-                Text("Encontradas: ${s.found}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                if (!s.cancelled) {
-                    Text("Imágenes analizadas: ${s.scanned}")
-                    if (s.alreadyOrganized > 0) Text("Ya estaban en la carpeta: ${s.alreadyOrganized}")
-                    if (s.errors > 0) Text("No se pudieron leer: ${s.errors}")
+            SectionCard(if (s.cancelled) "Búsqueda cancelada" else "Última búsqueda") {
+                if (s.cancelled) {
+                    Text("Se conserva lo encontrado hasta ese momento.")
+                } else {
+                    Text("${s.scanned.grouped()} imágenes revisadas en ${formatDuration(s.seconds)}")
+                    if (s.fromMemory > 0) {
+                        Hint("${s.fromMemory.grouped()} ya estaban analizadas y se leyeron de memoria.")
+                    }
+                    if (s.alreadyOrganized > 0) Hint("${s.alreadyOrganized.grouped()} ya estaban en la carpeta de destino.")
+                    if (s.errors > 0) Hint("${s.errors.grouped()} no se pudieron leer.")
                 }
-                if (s.found > 0) Button(onClick = onReview) { Text("Revisar resultados") }
+                if (state.candidates.isNotEmpty()) {
+                    Button(onClick = { onReview(ReviewFilter.ALL) }) { Text("Revisar resultados") }
+                }
+            }
+        }
+
+        // Qué se busca
+        SectionCard("Qué se busca") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AnimeCharacter.entries.forEach { c ->
+                    FilterChip(
+                        selected = c in state.settings.enabled,
+                        onClick = {
+                            vm.updateSettings { s -> s.copy(enabled = if (c in s.enabled) s.enabled - c else s.enabled + c) }
+                        },
+                        label = { Text(c.displayName) },
+                        leadingIcon = { CharacterDot(c, 10) },
+                        enabled = !state.scanning,
+                    )
+                }
+            }
+            Hint(
+                "Solas, juntas o con otros personajes. " +
+                    (if (state.settings.useTraits) "También reconoce fan art, chibi y 3D por sus rasgos. " else "") +
+                    "Confianza mínima: ${(state.settings.threshold * 100).roundToInt()} %.",
+            )
+        }
+    }
+}
+
+@Composable
+private fun Hero(state: UiState, onScan: () -> Unit, onCancel: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(BrandGradient)
+            .padding(22.dp),
+    ) {
+        val progress = state.progress
+        if (state.scanning && progress != null) {
+            ScanningHero(progress, found = state.candidates.size, onCancel = onCancel)
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    if (state.memoryCount > 0) "¿Imágenes nuevas?" else "Encontrá a Miku y Teto",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+                Text(
+                    if (state.memoryCount > 0) {
+                        "Ya hay ${state.memoryCount.grouped()} imágenes analizadas en memoria: solo se revisan las nuevas."
+                    } else {
+                        "La IA revisa tu galería en el teléfono, sin Internet. Vas a poder revisar todo antes de mover nada."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.9f),
+                )
+                Button(
+                    onClick = onScan,
+                    enabled = state.model == ModelStatus.Ready && !state.moving,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                ) {
+                    Text(
+                        if (state.memoryCount > 0) "Buscar de nuevo" else "Escanear galería",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
+private fun ScanningHero(p: ScanProgress, found: Int, onCancel: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(contentAlignment = Alignment.Center) {
+            if (p.total > 0) {
+                CircularProgressIndicator(
+                    progress = { p.done.toFloat() / p.total },
+                    modifier = Modifier.size(156.dp),
+                    color = Color.White,
+                    trackColor = Color.White.copy(alpha = 0.25f),
+                    strokeWidth = 10.dp,
+                    gapSize = 0.dp,
+                )
+            } else {
+                CircularProgressIndicator(Modifier.size(156.dp), color = Color.White, strokeWidth = 10.dp)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    found.grouped(),
+                    style = MaterialTheme.typography.displaySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+                Text("encontradas", style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.9f))
+            }
+        }
+        Text(p.phase, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
+        if (p.total > 0) {
+            Text(
+                "${p.done.grouped()} de ${p.total.grouped()}" +
+                    (p.etaSeconds?.let { " · faltan ~${formatDuration(it)}" } ?: ""),
+                color = Color.White.copy(alpha = 0.9f),
+                textAlign = TextAlign.Center,
+            )
+        }
+        OutlinedButton(
+            onClick = onCancel,
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+        ) { Text("Cancelar") }
+    }
+}
+
+@Composable
 private fun ModelCard(status: ModelStatus, onRetry: () -> Unit) {
-    SectionCard("Reconocimiento") {
+    SectionCard {
         when (status) {
             ModelStatus.Loading -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.width(12.dp))
-                Text("Preparando el modelo… la primera vez puede tardar un minuto.")
+                Text("  Preparando la IA… la primera vez puede tardar un minuto.")
             }
-            ModelStatus.Ready -> Text("Listo. Todo se analiza en el teléfono, sin Internet.")
+            ModelStatus.Ready -> Unit
             is ModelStatus.Failed -> {
-                Text("No se pudo cargar el modelo: ${status.message}", color = MaterialTheme.colorScheme.error)
+                Text("No se pudo cargar la IA: ${status.message}", color = MaterialTheme.colorScheme.error)
                 OutlinedButton(onClick = onRetry) { Text("Reintentar") }
             }
         }
     }
+}
+
+@Composable
+fun Hint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
