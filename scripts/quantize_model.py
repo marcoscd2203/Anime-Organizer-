@@ -39,13 +39,13 @@ MEAN_TRACKED_DIFF = 0.015
 MAX_SLOWDOWN = 1.5
 
 
-def fetch_test_images(folder, per_query=15):
-    """Descarga imágenes libres de Miku y Teto de Wikimedia Commons (si hay red)."""
+def fetch_test_images(folder, per_query=15, queries=("Hatsune Miku", "Kasane Teto", "Vocaloid illustration")):
+    """Descarga imágenes libres de Wikimedia Commons (si hay red)."""
     os.makedirs(folder, exist_ok=True)
     if glob.glob(os.path.join(folder, "*")):
         return
     headers = {"User-Agent": "AnimeOrganizer-CI/1.0 (model quantization check)"}
-    for query in ["Hatsune Miku", "Kasane Teto", "Vocaloid illustration"]:
+    for query in queries:
         params = urllib.parse.urlencode({
             "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6,
             "gsrsearch": f"{query} filetype:bitmap", "gsrlimit": per_query,

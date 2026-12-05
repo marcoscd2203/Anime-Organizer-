@@ -37,7 +37,7 @@ jobs:
 
       - name: Verificar el filtro de color
         continue-on-error: true
-        run: python3 scripts/check_color_filter.py app/src/main/assets/model.onnx app/src/main/assets/selected_tags.csv model-cache/test-images
+        run: python3 scripts/check_color_filter.py app/src/main/assets/model.onnx app/src/main/assets/selected_tags.csv model-cache/test-images model-cache/generic-images
 
       - name: Compilar
         # El runner de GitHub ya trae el SDK de Android (ANDROID_HOME).
