@@ -7,7 +7,11 @@ class AnimeOrganizerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashGuard.installCrashLogger(this)
+        updater.schedule()
     }
+
+    /** Actualizaciones automáticas desde GitHub. */
+    val updater: com.animeorganizer.update.Updater by lazy { com.animeorganizer.update.Updater(this) }
 
     /** Única instancia para toda la app: la usan las pantallas y el servicio de escaneo. */
     val organizer: Organizer by lazy { Organizer(this) }

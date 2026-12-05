@@ -1,4 +1,4 @@
-# Anime Organizer 1.1
+# Anime Organizer 1.2
 
 App Android (11 o superior) que encuentra imágenes de **Hatsune Miku** y **Kasane Teto** en el
 teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Teto`.
@@ -9,7 +9,7 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 
 ### Motor de búsqueda inteligente
 - **Modelo:** WD v1.4 ConvNext v2 (SmilingWolf, Apache-2.0) en ONNX Runtime. Analiza cada imagen
-  sin conexión; la app no tiene permiso de Internet.
+  sin conexión: ninguna imagen sale del teléfono. Internet se usa solo para las actualizaciones.
 - **Dos fuentes de evidencia:** la etiqueta del personaje (`hatsune_miku`, `kasane_teto`) y sus
   **rasgos** (pelo turquesa + coletas + auriculares, corbata, tatuaje "01"… para Miku; pelo rojo +
   tirabuzones para Teto). Los rasgos encuentran fan art, chibi y 3D donde la etiqueta falla; se
@@ -49,6 +49,15 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
   (y botón Cancelar) y un wake lock parcial, así sigue a la misma velocidad con el teléfono
   bloqueado o la app cerrada. Se puede pedir quitar las restricciones de batería.
 - **Guardado cada 200 imágenes:** si el proceso se corta, el siguiente escaneo sigue desde ahí.
+
+### Actualizaciones automáticas
+- Cada 12 horas (y con "Buscar ahora" en Ajustes) consulta la última versión principal en GitHub
+  Releases, la descarga (por defecto solo con Wi-Fi), comprueba que esté firmada con la misma clave
+  que la instalada y la instala. Nunca durante una búsqueda.
+- Android pide permitir "instalar apps desconocidas" la primera vez. Desde Android 12, una vez que
+  la app se actualizó a sí misma, las siguientes se instalan sin preguntar.
+- Solo funciona con la firma fija (secretos `SIGNING_KEYSTORE_B64` y `SIGNING_PASSWORD`): las
+  versiones con firma temporal se publican como "de prueba" y el actualizador las ignora.
 
 ### Interfaz
 - **Diseño 1.1:** paleta turquesa/carmesí completa en modo claro y oscuro, íconos nuevos en la

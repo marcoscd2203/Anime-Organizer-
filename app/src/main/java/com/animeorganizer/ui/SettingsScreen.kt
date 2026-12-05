@@ -1,5 +1,11 @@
 package com.animeorganizer.ui
 
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Face
@@ -140,6 +146,8 @@ fun SettingsScreen(state: UiState, vm: Organizer) {
             }
         }
 
+        UpdatesCard()
+
         SectionCard("Acerca de", icon = Icons.Outlined.Info) {
             val context = androidx.compose.ui.platform.LocalContext.current
             val version = remember {
@@ -148,7 +156,7 @@ fun SettingsScreen(state: UiState, vm: Organizer) {
             Text("Anime Organizer ${version ?: ""}".trim())
             Hint(
                 "IA: WD v1.4 ConvNext v2 (SmilingWolf, Apache-2.0), comprimida al compilar, con ONNX Runtime. Todo el análisis ocurre en " +
-                    "el teléfono: la app no tiene permiso de Internet y ninguna imagen sale del dispositivo.",
+                    "el teléfono: ninguna imagen sale del dispositivo. Internet se usa solo para buscar actualizaciones en GitHub.",
             )
         }
     }
@@ -162,5 +170,62 @@ private fun SwitchRow(title: String, description: String, checked: Boolean, onCh
             Hint(description)
         }
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/** Actualizaciones automáticas desde GitHub. */
+@Composable
+private fun UpdatesCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val updater = (context.applicationContext as com.animeorganizer.AnimeOrganizerApp).updater
+    val u by updater.state.collectAsStateWithLifecycle()
+    var canInstall by remember { androidx.compose.runtime.mutableStateOf(updater.canInstall()) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        canInstall = updater.canInstall()
+    }
+    SectionCard("Actualizaciones", icon = Icons.Outlined.SystemUpdate, subtitle = "Versión instalada: ${updater.currentVersion}") {
+        SwitchRow(
+            title = "Actualizar sola",
+            description = "Busca versiones nuevas en GitHub cada 12 horas, las descarga y las instala. " +
+                "Nunca durante una búsqueda.",
+            checked = u.auto,
+            onChange = updater::setAuto,
+        )
+        SwitchRow(
+            title = "Solo con Wi-Fi",
+            description = "La app pesa unos 220 MB: conviene no usar datos móviles.",
+            checked = u.wifiOnly,
+            onChange = updater::setWifiOnly,
+        )
+        if (!canInstall) {
+            Banner(
+                Icons.Outlined.Lock,
+                "Android tiene que permitir que la app instale sus propias actualizaciones.",
+            ) {
+                TextButton(onClick = {
+                    context.startActivity(
+                        android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+                            .setData(android.net.Uri.parse("package:${context.packageName}")),
+                    )
+                }) { Text("Permitir") }
+            }
+        }
+        if (u.status.isNotBlank()) Text(u.status, style = MaterialTheme.typography.bodyMedium)
+        u.progress?.let { p ->
+            androidx.compose.material3.LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+        }
+        if (u.lastCheck > 0) {
+            Hint(
+                "Última revisión: " +
+                    android.text.format.DateUtils.getRelativeTimeSpanString(u.lastCheck),
+            )
+        }
+        OutlinedButton(onClick = updater::checkNow, enabled = !u.busy) {
+            Text(if (u.busy) "Buscando…" else "Buscar ahora")
+        }
+        Hint(
+            "Solo instala versiones firmadas con la misma clave que esta. La primera vez Android puede pedir " +
+                "confirmación; desde Android 12, después se actualiza sin preguntar.",
+        )
     }
 }
