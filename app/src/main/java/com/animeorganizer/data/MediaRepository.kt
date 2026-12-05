@@ -1,0 +1,92 @@
+package com.animeorganizer.data
+
+import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.provider.MediaStore
+
+object MediaRepository {
+    /** Carpeta donde se reúnen las imágenes encontradas. */
+    const val TARGET_RELATIVE_PATH = "Pictures/Miku y Teto/"
+    const val TARGET_DISPLAY = "Pictures/Miku y Teto"
+
+    private val SUPPORTED = setOf("image/jpeg", "image/png", "image/webp", "image/gif")
+
+    fun isInTarget(image: MediaImage): Boolean =
+        normalize(image.relativePath).equals(TARGET_RELATIVE_PATH, ignoreCase = true)
+
+    private fun normalize(path: String) = path.trimEnd('/') + "/"
+
+    /** Todas las imágenes JPG, PNG, WebP y GIF que MediaStore permite leer. */
+    fun queryImages(context: Context): List<MediaImage> {
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.RELATIVE_PATH,
+            MediaStore.Images.Media.VOLUME_NAME,
+            MediaStore.Images.Media.MIME_TYPE,
+            MediaStore.Images.Media.SIZE,
+        )
+        val result = ArrayList<MediaImage>()
+        context.contentResolver.query(
+            collection, projection, null, null,
+            "${MediaStore.Images.Media.DATE_ADDED} DESC",
+        )?.use { c ->
+            val iId = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+            val iName = c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+            val iPath = c.getColumnIndexOrThrow(MediaStore.Images.Media.RELATIVE_PATH)
+            val iVolume = c.getColumnIndexOrThrow(MediaStore.Images.Media.VOLUME_NAME)
+            val iMime = c.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
+            val iSize = c.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
+            while (c.moveToNext()) {
+                val mime = c.getString(iMime)?.lowercase() ?: continue
+                if (mime !in SUPPORTED) continue
+                val volume = c.getString(iVolume) ?: MediaStore.VOLUME_EXTERNAL_PRIMARY
+                val uri = ContentUris.withAppendedId(
+                    MediaStore.Images.Media.getContentUri(volume), c.getLong(iId),
+                )
+                result += MediaImage(
+                    uri = uri,
+                    name = c.getString(iName) ?: "imagen",
+                    relativePath = c.getString(iPath) ?: "",
+                    mimeType = mime,
+                    sizeBytes = c.getLong(iSize),
+                )
+            }
+        }
+        return result
+    }
+
+    /**
+     * Mueve el archivo original a la carpeta de destino cambiando su ruta en
+     * MediaStore: no se recomprime ni se copia. Requiere que el usuario haya
+     * aceptado antes la solicitud de `MediaStore.createWriteRequest`.
+     */
+    fun moveToTarget(context: Context, image: MediaImage): Boolean {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.RELATIVE_PATH, TARGET_RELATIVE_PATH)
+        }
+        if (tryUpdate(resolver, image.uri, values)) return true
+
+        // Posible choque con un archivo del mismo nombre: reintentar con sufijo.
+        val dot = image.name.lastIndexOf('.')
+        val base = if (dot > 0) image.name.substring(0, dot) else image.name
+        val ext = if (dot > 0) image.name.substring(dot) else ""
+        for (i in 1..5) {
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, "$base ($i)$ext")
+            if (tryUpdate(resolver, image.uri, values)) return true
+        }
+        return false
+    }
+
+    private fun tryUpdate(resolver: ContentResolver, uri: Uri, values: ContentValues): Boolean =
+        try {
+            resolver.update(uri, values, null, null) > 0
+        } catch (e: Exception) {
+            false
+        }
+}

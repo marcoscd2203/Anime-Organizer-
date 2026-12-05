@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Descarga el modelo WD v1.4 ConvNext v2 (SmilingWolf, licencia Apache-2.0)
+# y su lista de etiquetas dentro de app/src/main/assets.
+set -euo pipefail
+cd "$(dirname "$0")"
+dest=app/src/main/assets
+mkdir -p "$dest"
+base=https://huggingface.co/SmilingWolf/wd-v1-4-convnext-tagger-v2/resolve/main
+for f in model.onnx selected_tags.csv; do
+  if [ -s "$dest/$f" ]; then
+    echo "$f ya existe, no se descarga de nuevo."
+    continue
+  fi
+  curl --fail --location --retry 3 "$base/$f" -o "$dest/$f.tmp"
+  mv "$dest/$f.tmp" "$dest/$f"
+done
+# La app necesita estas etiquetas de personaje.
+grep -q ',hatsune_miku,' "$dest/selected_tags.csv"
+grep -q ',kasane_teto,' "$dest/selected_tags.csv"
+ls -lh "$dest"

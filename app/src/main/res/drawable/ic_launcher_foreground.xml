@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Carpeta con dos coletas: turquesa (Miku) y carmesí (Teto). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Coleta izquierda -->
+    <path
+        android:fillColor="@color/miku_teal"
+        android:pathData="M30,40 C20,48 22,66 28,76 C32,66 34,54 38,46 Z" />
+    <!-- Coleta derecha -->
+    <path
+        android:fillColor="@color/teto_crimson"
+        android:pathData="M78,40 C88,48 86,66 80,76 C76,66 74,54 70,46 Z" />
+    <!-- Carpeta -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M36,38 L48,38 L52,43 L72,43 Q74,43 74,45 L74,70 Q74,72 72,72 L36,72 Q34,72 34,70 L34,40 Q34,38 36,38 Z" />
+    <!-- Franja bicolor -->
+    <path
+        android:fillColor="@color/miku_teal"
+        android:pathData="M34,50 L54,50 L54,56 L34,56 Z" />
+    <path
+        android:fillColor="@color/teto_crimson"
+        android:pathData="M54,50 L74,50 L74,56 L54,56 Z" />
+</vector>

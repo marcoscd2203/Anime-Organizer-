@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+# El modelo se descarga al compilar (prepare-model.sh)
+app/src/main/assets/model.onnx
+app/src/main/assets/selected_tags.csv
+*.zip
