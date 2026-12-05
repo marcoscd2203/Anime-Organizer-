@@ -45,6 +45,8 @@ data class UpdateState(
     val progress: Float? = null,
     val status: String = "",
     val lastCheck: Long = 0,
+    /** Hay una descarga en curso o en pausa (se puede cancelar). */
+    val downloading: Boolean = false,
 )
 
 /**
@@ -145,6 +147,12 @@ class Updater(private val context: Context) {
             if (!manual && _state.value.wifiOnly && isMetered()) {
                 status("Versión ${release.version} disponible: se descarga cuando haya Wi-Fi.")
                 return@withContext false
+            }
+            if (manual) {
+                prefs.edit().remove("cancelledVersion").apply()
+            } else if (prefs.getString("cancelledVersion", null) == release.version) {
+                status("Versión ${release.version} disponible (descarga cancelada): tocá \"Buscar ahora\" para bajarla.")
+                return@withContext true
             }
             val apk = apkFor(release.version)
             if (!isDownloaded(release, apk)) {
@@ -256,13 +264,35 @@ class Updater(private val context: Context) {
     /** Para la pantalla de Ajustes: actualiza la barra de progreso de la descarga. */
     fun pollProgress() {
         val id = prefs.getLong("downloadId", -1)
-        if (id < 0 || prefs.getString("downloaded", null) != null) return
-        val (st, done, total) = queryDownload(id) ?: return
+        val info = if (id < 0 || prefs.getString("downloaded", null) != null) null else queryDownload(id)
+        if (info == null) {
+            if (_state.value.downloading) _state.update { it.copy(downloading = false, progress = null) }
+            return
+        }
+        val (st, done, total) = info
         val running = st == android.app.DownloadManager.STATUS_RUNNING || st == android.app.DownloadManager.STATUS_PENDING
-        _state.update { it.copy(progress = if (running && total > 0) done.toFloat() / total else null) }
+        val active = running || st == android.app.DownloadManager.STATUS_PAUSED
+        _state.update {
+            it.copy(progress = if (running && total > 0) done.toFloat() / total else null, downloading = active)
+        }
         if (st == android.app.DownloadManager.STATUS_PAUSED) {
             status("Descarga en pausa: esperando " + if (_state.value.wifiOnly) "Wi-Fi…" else "conexión…")
         }
+    }
+
+    /**
+     * Cancela la descarga en curso y borra lo descargado. La actualización automática no
+     * vuelve a bajar esa versión: solo si se toca "Buscar ahora" (o sale una más nueva).
+     */
+    fun cancelDownload() {
+        val id = prefs.getLong("downloadId", -1)
+        val version = prefs.getString("downloadVersion", null)
+        prefs.edit().remove("downloadId").remove("downloadVersion").remove("downloaded")
+            .putString("cancelledVersion", version).apply()
+        if (id >= 0) runCatching { downloadManager.remove(id) }
+        runCatching { downloads.listFiles()?.forEach { it.delete() } }
+        _state.update { it.copy(downloading = false, progress = null) }
+        status("Descarga cancelada." + (version?.let { " La versión $it se baja solo si tocás \"Buscar ahora\"." } ?: ""))
     }
 
     /** Android terminó una descarga: si es la nuestra, se verifica e instala. */

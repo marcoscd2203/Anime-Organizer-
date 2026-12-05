@@ -1,4 +1,4 @@
-# Anime Organizer 1.6
+# Anime Organizer 1.7
 
 App Android (11 o superior) que encuentra imágenes de **Hatsune Miku** y **Kasane Teto** en el
 teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Teto`.
@@ -63,6 +63,8 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 - La descarga (~230 MB) la hace el administrador de descargas de Android: muestra el progreso en la
   notificación, sigue aunque se cierre la app y retoma si se corta la conexión. Antes la hacía una
   tarea en segundo plano que Android corta a los ~10 minutos, y por eso nunca terminaba.
+- En Ajustes → Actualizaciones, "Cancelar descarga" la detiene y borra lo bajado. La actualización
+  automática no vuelve a bajar esa versión: solo con "Buscar ahora" o cuando salga una más nueva.
 - Android pide permitir "instalar apps desconocidas" la primera vez. Desde Android 12, una vez que
   la app se actualizó a sí misma, las siguientes se instalan sin preguntar.
 - Solo funciona con la firma fija (secretos `SIGNING_KEYSTORE_B64` y `SIGNING_PASSWORD`): las

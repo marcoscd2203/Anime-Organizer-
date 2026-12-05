@@ -228,8 +228,13 @@ private fun UpdatesCard() {
                     android.text.format.DateUtils.getRelativeTimeSpanString(u.lastCheck),
             )
         }
-        OutlinedButton(onClick = updater::checkNow, enabled = !u.busy) {
-            Text(if (u.busy) "Buscando…" else "Buscar ahora")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = updater::checkNow, enabled = !u.busy && !u.downloading) {
+                Text(if (u.busy) "Buscando…" else "Buscar ahora")
+            }
+            if (u.downloading) {
+                TextButton(onClick = updater::cancelDownload) { Text("Cancelar descarga") }
+            }
         }
         Hint(
             "Solo instala versiones firmadas con la misma clave que esta. La primera vez Android puede pedir " +
