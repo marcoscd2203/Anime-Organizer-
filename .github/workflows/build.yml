@@ -25,10 +25,14 @@ jobs:
       - name: Caché del modelo
         uses: actions/cache@v4
         with:
-          path: app/src/main/assets
-          key: wd-v1-4-convnext-v2-${{ hashFiles('prepare-model.sh') }}
+          path: model-cache
+          key: wd-v1-4-convnext-v2-fp32
 
-      - name: Descargar modelo y etiquetas
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Descargar y comprimir el modelo
         run: bash prepare-model.sh
 
       - name: Compilar

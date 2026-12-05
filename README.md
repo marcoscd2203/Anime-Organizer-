@@ -65,8 +65,10 @@ app/src/main/java/com/animeorganizer/
 
 ## Limitaciones conocidas
 
-- El APK pesa ~400 MB por el modelo, y la primera vez el modelo se copia al almacenamiento
-  interno (otros ~400 MB).
+- El modelo se comprime a INT8 al compilar (`scripts/quantize_model.py`), solo si responde casi
+  igual que el original con imágenes de prueba; si no, se usa el original. La APK incluye solo
+  procesadores ARM (celulares), no x86 (emuladores).
+- La primera vez, el modelo se copia al almacenamiento interno (ocupa lo mismo otra vez).
 - Un análisis tarda aproximadamente 1–3 segundos por imagen en el procesador del teléfono.
 - Solo ve imágenes indexadas por Android: no las carpetas con `.nomedia` ni `Android/data`.
 - WebP animados: solo se analiza el primer fotograma.
