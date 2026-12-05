@@ -380,7 +380,8 @@ private fun Hero(state: UiState, onScan: () -> Unit, onCancel: () -> Unit) {
                     if (state.memoryCount > 0) {
                         "Ya hay ${state.memoryCount.grouped()} imágenes analizadas en memoria: solo se revisan las nuevas."
                     } else {
-                        "La IA revisa tu galería en el teléfono, sin Internet. Vas a poder revisar todo antes de mover nada."
+                        "La IA revisa tu galería en el teléfono, sin Internet. Vas a poder revisar todo antes de mover nada. " +
+                            "¿Reinstalaste la app? Recuperá lo ya analizado en Ajustes → Memoria de escaneo."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.9f),

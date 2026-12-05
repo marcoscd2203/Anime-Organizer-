@@ -16,6 +16,7 @@ import com.animeorganizer.data.MediaRepository
 import com.animeorganizer.data.MoveReport
 import com.animeorganizer.data.MovedImage
 import com.animeorganizer.data.ScanCache
+import com.animeorganizer.ui.grouped
 import com.animeorganizer.data.ScanProgress
 import com.animeorganizer.data.ScanSummary
 import com.animeorganizer.data.SettingsStore
@@ -99,6 +100,7 @@ class Organizer(private val app: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val store = SettingsStore(app)
     private val cache = ScanCache(app)
+    private val backup = com.animeorganizer.data.MemoryBackup(app)
     private val _state = MutableStateFlow(UiState(settings = store.load()))
     val state: StateFlow<UiState> = _state.asStateFlow()
 
@@ -280,6 +282,8 @@ class Organizer(private val app: Application) {
             } finally {
                 withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
                     cache.save(memory)
+                    // Copia en Descargas: sobrevive aunque se desinstale la app.
+                    if (memory.isNotEmpty()) backup.save(cache, memory)
                 }
                 _state.update { it.copy(memoryCount = memory.count { e -> e.value.analyzed }) }
             }
@@ -320,6 +324,28 @@ class Organizer(private val app: Application) {
                 list to newOnes
             }
             _state.update { it.copy(candidates = list, selected = it.selected + newOnes) }
+        }
+    }
+
+    /** Restaura una copia de la memoria (Descargas/Anime Organizer/memoria-de-escaneo.aomem). */
+    fun importMemory(uri: Uri) {
+        if (_state.value.scanning) return
+        scope.launch {
+            val memory = memoryLoad.await()
+            val added = withContext(Dispatchers.IO) {
+                runCatching {
+                    val n = app.contentResolver.openInputStream(uri)!!.use { cache.import(it, memory) }
+                    cache.save(memory)
+                    n
+                }
+            }
+            added.onSuccess { n ->
+                _state.update { it.copy(memoryCount = memory.count { e -> e.value.analyzed }) }
+                showMessage(
+                    if (n > 0) "Memoria restaurada: ${n.grouped()} imágenes que no se vuelven a analizar."
+                    else "La copia no tenía imágenes nuevas: la memoria ya estaba al día.",
+                )
+            }.onFailure { e -> showMessage("No se pudo restaurar la memoria: ${e.message ?: "archivo inválido"}") }
         }
     }
 

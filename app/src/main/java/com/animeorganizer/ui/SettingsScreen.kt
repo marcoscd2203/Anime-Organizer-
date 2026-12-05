@@ -141,9 +141,25 @@ fun SettingsScreen(state: UiState, vm: Organizer) {
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
-            Hint("Gracias a esto, volver a escanear solo analiza las imágenes nuevas o modificadas.")
-            OutlinedButton(onClick = vm::clearMemory, enabled = !state.scanning && state.memoryCount > 0) {
-                Text("Borrar y analizar todo de nuevo")
+            Hint(
+                "Gracias a esto, volver a escanear solo analiza las imágenes nuevas o modificadas. " +
+                    "Se conserva al actualizar la app.",
+            )
+            val restore = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+            ) { uri -> uri?.let(vm::importMemory) }
+            Hint(
+                "Después de cada escaneo se guarda una copia en Descargas/Anime Organizer " +
+                    "(memoria-de-escaneo.aomem). Si desinstalás la app, al volver a instalarla " +
+                    "podés recuperar la memoria con \"Restaurar copia\".",
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { restore.launch(arrayOf("*/*")) }, enabled = !state.scanning) {
+                    Text("Restaurar copia")
+                }
+                OutlinedButton(onClick = vm::clearMemory, enabled = !state.scanning && state.memoryCount > 0) {
+                    Text("Borrar memoria")
+                }
             }
         }
 
