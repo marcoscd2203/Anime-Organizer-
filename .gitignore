@@ -9,3 +9,4 @@ app/src/main/assets/model.onnx
 app/src/main/assets/selected_tags.csv
 *.zip
 model-cache/
+__pycache__/
