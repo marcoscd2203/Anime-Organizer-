@@ -27,7 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.animeorganizer.MainViewModel
+import com.animeorganizer.Organizer
 import com.animeorganizer.UiState
 import com.animeorganizer.data.AnimeCharacter
 import com.animeorganizer.data.Confidence
@@ -35,7 +35,7 @@ import com.animeorganizer.data.DuplicateKind
 import com.animeorganizer.data.MediaRepository
 
 @Composable
-fun OrganizeScreen(state: UiState, vm: MainViewModel, onReview: () -> Unit) {
+fun OrganizeScreen(state: UiState, vm: Organizer, onReview: () -> Unit) {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         vm.onWriteResult(it.resultCode == Activity.RESULT_OK)
     }

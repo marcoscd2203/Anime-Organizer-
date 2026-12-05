@@ -2,7 +2,11 @@ package com.animeorganizer.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -51,7 +55,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.animeorganizer.MainViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.animeorganizer.Organizer
 import com.animeorganizer.ModelStatus
 import com.animeorganizer.UiState
 import com.animeorganizer.data.AnimeCharacter
@@ -63,7 +69,7 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScanScreen(state: UiState, vm: MainViewModel, onReview: (ReviewFilter) -> Unit) {
+fun ScanScreen(state: UiState, vm: Organizer, onReview: (ReviewFilter) -> Unit) {
     val context = LocalContext.current
 
     // Permiso principal según la versión de Android.
@@ -88,8 +94,32 @@ fun ScanScreen(state: UiState, vm: MainViewModel, onReview: (ReviewFilter) -> Un
     }
     fun hasPermission() =
         ContextCompat.checkSelfPermission(context, fullPermission) == PackageManager.PERMISSION_GRANTED
-    fun begin() {
+
+    // Notificaciones: para ver el progreso con el teléfono bloqueado (opcional).
+    var askedNotifications by rememberSaveable { mutableStateOf(false) }
+    fun needsNotificationPermission() = Build.VERSION.SDK_INT >= 33 && !askedNotifications &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+        PackageManager.PERMISSION_GRANTED
+    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (hasPermission()) vm.startScan() else launcher.launch(requested)
+    }
+
+    fun begin() {
+        when {
+            needsNotificationPermission() -> {
+                askedNotifications = true
+                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            hasPermission() -> vm.startScan()
+            else -> launcher.launch(requested)
+        }
+    }
+
+    // Sin restricciones de batería, Android no frena ni cierra la búsqueda en segundo plano.
+    val power = remember { context.getSystemService(PowerManager::class.java) }
+    var unrestricted by remember { mutableStateOf(power.isIgnoringBatteryOptimizations(context.packageName)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        unrestricted = power.isIgnoringBatteryOptimizations(context.packageName)
     }
     // Si ya hay permiso, se leen las carpetas para mostrar cuántas imágenes se van a revisar.
     LaunchedEffect(Unit) {
@@ -121,6 +151,29 @@ fun ScanScreen(state: UiState, vm: MainViewModel, onReview: (ReviewFilter) -> Un
                     }
                 }
                 Hint(state.settings.searchMode.description)
+            }
+
+            SectionCard("Segundo plano") {
+                if (unrestricted) {
+                    Text("Listo: la búsqueda sigue aunque bloquees el teléfono o cierres la app.", fontWeight = FontWeight.Medium)
+                    Hint("El progreso se ve en la notificación. Conviene dejar el celular cargando.")
+                } else {
+                    Text("Sigue con el teléfono bloqueado", fontWeight = FontWeight.Medium)
+                    Hint(
+                        "Para que Android no la frene ni la cierre (sobre todo en Samsung, Xiaomi o Motorola), " +
+                            "permití que funcione sin restricciones de batería.",
+                    )
+                    Button(onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                                    .setData(Uri.parse("package:" + context.packageName)),
+                            )
+                        }.onFailure {
+                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        }
+                    }) { Text("Permitir en segundo plano") }
+                }
             }
 
             SectionCard("Dónde buscar") {

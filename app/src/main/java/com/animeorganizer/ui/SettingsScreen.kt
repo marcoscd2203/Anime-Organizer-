@@ -24,7 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.animeorganizer.MainViewModel
+import com.animeorganizer.Organizer
 import com.animeorganizer.UiState
 import com.animeorganizer.data.AnimeCharacter
 import com.animeorganizer.data.Confidence
@@ -33,7 +33,7 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(state: UiState, vm: MainViewModel) {
+fun SettingsScreen(state: UiState, vm: Organizer) {
     val s = state.settings
     Column(
         Modifier
@@ -128,7 +128,7 @@ fun SettingsScreen(state: UiState, vm: MainViewModel) {
         }
 
         SectionCard("Acerca de") {
-            Text("Anime Organizer 0.5")
+            Text("Anime Organizer 0.6")
             Hint(
                 "IA: WD v1.4 ConvNext v2 (SmilingWolf, Apache-2.0), comprimida al compilar, con ONNX Runtime. Todo el análisis ocurre en " +
                     "el teléfono: la app no tiene permiso de Internet y ninguna imagen sale del dispositivo.",

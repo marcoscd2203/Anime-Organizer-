@@ -50,7 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.animeorganizer.MainViewModel
+import com.animeorganizer.Organizer
 import com.animeorganizer.UiState
 import com.animeorganizer.data.AnimeCharacter
 import com.animeorganizer.data.Candidate
@@ -69,7 +69,7 @@ enum class ReviewFilter(val label: String) {
 @Composable
 fun ReviewScreen(
     state: UiState,
-    vm: MainViewModel,
+    vm: Organizer,
     filter: ReviewFilter,
     onFilter: (ReviewFilter) -> Unit,
     onOrganize: () -> Unit,

@@ -4,8 +4,6 @@ import android.app.Application
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.activity.result.IntentSenderRequest
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import com.animeorganizer.data.AppSettings
 import com.animeorganizer.data.Candidate
 import com.animeorganizer.data.Confidence
@@ -25,7 +23,9 @@ import com.animeorganizer.scan.CandidateBuilder
 import com.animeorganizer.scan.ScanEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -75,10 +75,12 @@ data class UiState(
 }
 
 /**
- * Estado de toda la app. Vive mientras la app esté abierta, así que el escaneo
- * continúa aunque se gire la pantalla o se cambie de pestaña.
+ * Estado y lógica de toda la app. Vive mientras viva el proceso (no la ventana):
+ * el escaneo sigue aunque se cierre la app o se bloquee el teléfono, gracias a
+ * [ScanService], que mantiene el proceso en primer plano.
  */
-class MainViewModel(app: Application) : AndroidViewModel(app) {
+class Organizer(private val app: Application) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val store = SettingsStore(app)
     private val cache = ScanCache(app)
     private val _state = MutableStateFlow(UiState(settings = store.load()))
@@ -88,7 +90,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var scanJob: Job? = null
     private var rebuildJob: Job? = null
 
-    private val memoryLoad = viewModelScope.async(Dispatchers.IO) {
+    private val memoryLoad = scope.async(Dispatchers.IO) {
         cache.load().also { m -> _state.update { it.copy(memoryCount = m.count { e -> e.value.analyzed }) } }
     }
 
@@ -112,10 +114,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun loadModel() {
         if (tagger != null) return
         _state.update { it.copy(model = ModelStatus.Loading()) }
-        viewModelScope.launch {
+        scope.launch {
             try {
                 val t = withContext(Dispatchers.IO) {
-                    Tagger.load(getApplication<Application>()) { msg ->
+                    Tagger.load(app) { msg ->
                         _state.update { it.copy(model = ModelStatus.Loading(msg)) }
                     }
                 }
@@ -148,11 +150,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 progress = ScanProgress("Preparando…", 0, 0),
             )
         }
-        scanJob = viewModelScope.launch {
+        // Servicio en primer plano: sigue trabajando con el teléfono bloqueado.
+        ScanService.start(app)
+        scanJob = scope.launch {
             if (!settings.foldersInitialized) loadFolders()
             val settings = _state.value.settings
             val memory = memoryLoad.await()
-            val engine = ScanEngine(getApplication<Application>(), t, memory)
+            val engine = ScanEngine(app, t, memory)
             try {
                 val output = engine.run(
                     settings,
@@ -211,7 +215,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun rebuild() {
         rebuildJob?.cancel()
         val settings = _state.value.settings
-        rebuildJob = viewModelScope.launch(Dispatchers.Default) {
+        rebuildJob = scope.launch(Dispatchers.Default) {
             val (list, newOnes) = synchronized(lock) {
                 val b = CandidateBuilder(settings, fingerprints)
                 builder = b
@@ -225,7 +229,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearMemory() {
         if (_state.value.scanning) return
-        viewModelScope.launch {
+        scope.launch {
             val memory = memoryLoad.await()
             withContext(Dispatchers.IO) {
                 memory.clear()
@@ -241,12 +245,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Lee las carpetas con imágenes (requiere permiso de lectura). */
     fun refreshFolders() {
-        viewModelScope.launch { loadFolders() }
+        scope.launch { loadFolders() }
     }
 
     private suspend fun loadFolders() {
         val folders = withContext(Dispatchers.IO) {
-            runCatching { MediaRepository.folders(MediaRepository.queryImages(getApplication<Application>())) }
+            runCatching { MediaRepository.folders(MediaRepository.queryImages(app)) }
                 .getOrNull()
         } ?: return
         _state.update { it.copy(folders = folders) }
@@ -315,7 +319,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun writeRequest(uris: List<Uri>): IntentSenderRequest {
-        val request = MediaStore.createWriteRequest(getApplication<Application>().contentResolver, uris)
+        val request = MediaStore.createWriteRequest(app.contentResolver, uris)
         return IntentSenderRequest.Builder(request.intentSender).build()
     }
 
@@ -333,11 +337,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val items = pendingMove
         pendingMove = emptyList()
         _state.update { it.copy(moving = true, moveReport = null, canUndo = false) }
-        viewModelScope.launch {
+        scope.launch {
             val moved = ArrayList<MovedImage>()
             withContext(Dispatchers.IO) {
                 for (c in items) {
-                    if (MediaRepository.moveToTarget(getApplication<Application>(), c.image)) {
+                    if (MediaRepository.moveToTarget(app, c.image)) {
                         moved += MovedImage(c.uri, c.image.relativePath, c.image.name)
                     }
                 }
@@ -366,11 +370,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val items = lastMoved
         lastMoved = emptyList()
         _state.update { it.copy(moving = true, canUndo = false) }
-        viewModelScope.launch {
+        scope.launch {
             var restored = 0
             withContext(Dispatchers.IO) {
                 for (m in items) {
-                    if (MediaRepository.moveTo(getApplication<Application>(), m.uri, m.originalPath, m.originalName)) restored++
+                    if (MediaRepository.moveTo(app, m.uri, m.originalPath, m.originalName)) restored++
                 }
             }
             _state.update {
@@ -383,11 +387,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun showMessage(text: String) = _state.update { it.copy(message = text) }
 
     fun consumeMessage() = _state.update { it.copy(message = null) }
-
-    override fun onCleared() {
-        scanJob?.cancel()
-        tagger?.close()
-    }
 
     private companion object {
         const val MAX_MOVE_BATCH = 1000
