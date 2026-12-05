@@ -11,7 +11,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,6 +68,7 @@ import com.animeorganizer.Studio
 import com.animeorganizer.StudioSort
 import com.animeorganizer.StudioState
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun StudioScreen(state: StudioState, studio: Studio) {
     val context = LocalContext.current
@@ -81,6 +84,7 @@ fun StudioScreen(state: StudioState, studio: Studio) {
         studio.onSystemResult(it.resultCode == Activity.RESULT_OK)
     }
     var showSources by rememberSaveable { mutableStateOf(false) }
+    var preview by remember { mutableStateOf<com.animeorganizer.data.MediaImage?>(null) }
 
     LaunchedEffect(Unit) {
         if (!state.loaded && hasPermission()) studio.load()
@@ -100,6 +104,12 @@ fun StudioScreen(state: StudioState, studio: Studio) {
             }
         }
         return
+    }
+
+    preview?.let { image ->
+        StudioPreview(image, selected = image.uri in state.selected, onToggle = { studio.toggle(image.uri) }) {
+            preview = null
+        }
     }
 
     val visible = state.visible
@@ -168,6 +178,7 @@ fun StudioScreen(state: StudioState, studio: Studio) {
                         singleLine = true,
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         placeholder = { Text("Buscar por nombre") },
+                        supportingText = { Text("Tocá para marcar · mantené apretado para ver en grande") },
                         shape = RoundedCornerShape(16.dp),
                     )
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -207,7 +218,10 @@ fun StudioScreen(state: StudioState, studio: Studio) {
             items(visible, key = { it.uri.toString() }) { image ->
                 val selected = image.uri in state.selected
                 Column(
-                    Modifier.clip(RoundedCornerShape(14.dp)).clickable { studio.toggle(image.uri) },
+                    Modifier.clip(RoundedCornerShape(14.dp)).combinedClickable(
+                        onClick = { studio.toggle(image.uri) },
+                        onLongClick = { preview = image },
+                    ),
                 ) {
                     Box(
                         Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)).then(
@@ -270,6 +284,43 @@ fun StudioScreen(state: StudioState, studio: Studio) {
                             Text(" Eliminar")
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioPreview(
+    image: com.animeorganizer.data.MediaImage,
+    selected: Boolean,
+    onToggle: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(Modifier.fillMaxSize(), color = Color.Black) {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth().clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
+                    val full = rememberFullImage(image.uri)
+                    if (full != null) {
+                        androidx.compose.foundation.Image(
+                            full, image.name, Modifier.fillMaxSize(),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        )
+                    } else {
+                        CircularProgressIndicator()
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        image.name, color = Color.White, modifier = Modifier.weight(1f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Button(onClick = onToggle) { Text(if (selected) "Desmarcar" else "Marcar") }
+                    TextButton(onClick = onDismiss) { Text("Cerrar", color = Color.White) }
                 }
             }
         }

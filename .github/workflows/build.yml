@@ -67,6 +67,13 @@ jobs:
           cp app/build/outputs/apk/debug/*.apk dist/AnimeOrganizer.apk
           ls -lh dist
 
+      - name: Verificar la firma
+        run: |
+          signer=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          fp=$("$signer" verify --print-certs dist/AnimeOrganizer.apk | grep -m1 "SHA-256 digest" | awk '{print $NF}')
+          echo "Huella de la firma: $fp"
+          echo "CERT_SHA256=$fp" >> "$GITHUB_ENV"
+
       - uses: actions/upload-artifact@v4
         with:
           name: AnimeOrganizer
@@ -78,7 +85,14 @@ jobs:
         run: |
           v=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           gh release delete "v$v" --yes --cleanup-tag || true
+          if [ -n "${SIGNING_KEYSTORE:-}" ]; then
+            firma="Firma fija (SHA-256 $CERT_SHA256): se instala encima de las versiones con la misma firma."
+            tipo="--latest"
+          else
+            firma="Firma temporal: hay que desinstalar la versión anterior para instalarla."
+            tipo="--prerelease"
+          fi
           gh release create "v$v" dist/AnimeOrganizer.apk \
             --title "Anime Organizer $v" \
-            --notes "APK de prueba (debug), compilada automáticamente desde main. Todavía no probada en un teléfono." \
-            --prerelease
+            --notes "Compilada automáticamente desde main. $firma" \
+            $tipo

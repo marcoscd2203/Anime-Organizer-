@@ -1,5 +1,9 @@
 package com.animeorganizer.ui
 
+import androidx.compose.material3.ButtonDefaults
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.app.Activity
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
@@ -105,6 +109,9 @@ fun ReviewScreen(
     }
     val sections = remember(visible) { visible.groupBy { it.confidence } }
     var viewerStart by rememberSaveable { mutableStateOf<Int?>(null) }
+    val trashLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        vm.onWriteResult(it.resultCode == Activity.RESULT_OK)
+    }
     val selectedCount = state.selectedCandidates.size
 
     Box(Modifier.fillMaxSize()) {
@@ -129,6 +136,10 @@ fun ReviewScreen(
                 if (visible.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Hint("No hay imágenes con este filtro.")
+                    }
+                } else if (filter == ReviewFilter.DUPLICATES) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Hint("Copias de imágenes que ya tenés. Marcalas y tocá Eliminar para mandarlas a la papelera.")
                     }
                 }
                 Confidence.entries.forEach { confidence ->
@@ -170,6 +181,10 @@ fun ReviewScreen(
             ) {
                 Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${selectedCount.grouped()} marcadas", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    TextButton(
+                        onClick = { vm.prepareTrash()?.let { trashLauncher.launch(it) } },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.inverseOnSurface),
+                    ) { Text("Eliminar") }
                     Button(onClick = onOrganize) { Text("Organizar") }
                 }
             }

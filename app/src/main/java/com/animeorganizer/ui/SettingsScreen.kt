@@ -1,5 +1,6 @@
 package com.animeorganizer.ui
 
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -129,7 +130,11 @@ fun SettingsScreen(state: UiState, vm: Organizer) {
         }
 
         SectionCard("Acerca de") {
-            Text("Anime Organizer 0.9")
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val version = remember {
+                runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
+            }
+            Text("Anime Organizer ${version ?: ""}".trim())
             Hint(
                 "IA: WD v1.4 ConvNext v2 (SmilingWolf, Apache-2.0), comprimida al compilar, con ONNX Runtime. Todo el análisis ocurre en " +
                     "el teléfono: la app no tiene permiso de Internet y ninguna imagen sale del dispositivo.",

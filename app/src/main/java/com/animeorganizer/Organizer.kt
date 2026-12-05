@@ -116,7 +116,7 @@ class Organizer(private val app: Application) {
     /** Imágenes que ya aparecieron como candidatas: no se vuelven a marcar solas. */
     private val seen = HashSet<Uri>()
 
-    private enum class WriteAction { MOVE, UNDO }
+    private enum class WriteAction { MOVE, UNDO, TRASH }
     private var pendingAction: WriteAction? = null
     private var pendingMove: List<Candidate> = emptyList()
     private var lastMoved: List<MovedImage> = emptyList()
@@ -407,6 +407,19 @@ class Organizer(private val app: Application) {
         return writeRequest(items.map { it.uri })
     }
 
+    /** Envía las marcadas a la papelera de Android (recuperables unos 30 días). */
+    fun prepareTrash(): IntentSenderRequest? {
+        val items = _state.value.selectedCandidates
+        if (items.isEmpty()) {
+            showMessage("No hay imágenes marcadas.")
+            return null
+        }
+        pendingAction = WriteAction.TRASH
+        pendingMove = items
+        val request = MediaRepository.trashRequest(app, items.map { it.uri })
+        return IntentSenderRequest.Builder(request.intentSender).build()
+    }
+
     fun prepareUndo(): IntentSenderRequest? {
         if (lastMoved.isEmpty()) return null
         pendingAction = WriteAction.UNDO
@@ -425,6 +438,19 @@ class Organizer(private val app: Application) {
         when (action) {
             WriteAction.MOVE -> performMove()
             WriteAction.UNDO -> performUndo()
+            WriteAction.TRASH -> {
+                // El sistema ya las envió a la papelera al aceptar.
+                val uris = pendingMove.map { it.uri }.toSet()
+                pendingMove = emptyList()
+                synchronized(lock) { results.removeAll { it.image.uri in uris } }
+                _state.update {
+                    it.copy(
+                        candidates = it.candidates.filterNot { c -> c.uri in uris },
+                        selected = it.selected - uris,
+                        message = "${uris.size} imágenes enviadas a la papelera (se pueden recuperar unos 30 días).",
+                    )
+                }
+            }
         }
     }
 
