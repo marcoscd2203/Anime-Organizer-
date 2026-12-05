@@ -1,4 +1,4 @@
-# Anime Organizer 0.6
+# Anime Organizer 0.7
 
 App Android (11 o superior) que encuentra imágenes de **Hatsune Miku** y **Kasane Teto** en el
 teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Teto`.
@@ -45,6 +45,11 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
   Juntas, Repetidas), visor a pantalla completa deslizable y barra flotante de selección.
 - **Organizar:** vista previa, resumen y movimiento con confirmación de Android. El archivo
   original se mueve sin recomprimir y se puede **deshacer**.
+- **Studio:** busca las imágenes creadas por **Anime Studio**. Android 11+ registra qué app creó
+  cada archivo; se detectan solas las fuentes (app, carpeta o nombres de archivo) que contienen
+  "Anime Studio", y se puede elegir a mano otra app o carpeta (se recuerda). Buscar por nombre,
+  ordenar por fecha, tamaño o nombre, **mover** a `Pictures/Anime Studio` o **eliminar** (van a la
+  papelera de Android, recuperables unos 30 días). Ambas acciones piden confirmación del sistema.
 - **Configurar:** sensibilidad (con el número de resultados en vivo), personajes, rasgos, dudosas,
   recortes, fotogramas de GIF y memoria de escaneo.
 
@@ -70,7 +75,9 @@ El APK queda en `app/build/outputs/apk/debug/`.
 ```
 app/src/main/java/com/animeorganizer/
 ├── MainActivity.kt         Punto de entrada
-├── MainViewModel.kt        Estado de la app, escaneo y movimiento
+├── Organizer.kt            Estado de la app, escaneo y movimiento
+├── ScanService.kt          Búsqueda en segundo plano (servicio en primer plano)
+├── Studio.kt               Imágenes de Anime Studio: fuentes, orden, mover y eliminar
 ├── data/                   Personajes, ajustes, acceso a MediaStore
 ├── ml/Tagger.kt            Modelo ONNX: preparación de la imagen e inferencia
 ├── scan/                   Decodificación, GIF, recortes, duplicados, motor de escaneo
@@ -87,4 +94,6 @@ app/src/main/java/com/animeorganizer/
 - Un análisis tarda aproximadamente 1–3 segundos por imagen en el procesador del teléfono.
 - Solo ve imágenes indexadas por Android: no las carpetas con `.nomedia` ni `Android/data`.
 - WebP animados: solo se analiza el primer fotograma.
+- Studio: si Android no registró la app de origen y ni la carpeta ni los archivos se llaman
+  "Anime Studio", hay que elegir la fuente a mano.
 - La detección por rasgos puede confundir personajes parecidos (por eso nunca cuenta como segura).

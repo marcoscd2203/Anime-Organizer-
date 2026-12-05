@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -40,6 +41,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     SCAN("Escanear", Icons.Filled.Search),
     REVIEW("Revisar", Icons.Filled.Star),
     ORGANIZE("Organizar", Icons.Filled.Done),
+    STUDIO("Studio", Icons.Filled.Face),
     SETTINGS("Configurar", Icons.Filled.Settings),
 }
 
@@ -48,6 +50,8 @@ fun AppRoot(
     vm: Organizer = (LocalContext.current.applicationContext as AnimeOrganizerApp).organizer,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val studio = (LocalContext.current.applicationContext as AnimeOrganizerApp).studio
+    val studioState by studio.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(Tab.SCAN) }
     var reviewFilter by rememberSaveable { mutableStateOf(ReviewFilter.ALL) }
     val snackbar = remember { SnackbarHostState() }
@@ -60,10 +64,18 @@ fun AppRoot(
         }
     }
 
+    LaunchedEffect(studioState.report) {
+        studioState.report?.let {
+            snackbar.showSnackbar(it)
+            studio.consumeReport()
+        }
+    }
+
     val subtitle = when (tab) {
         Tab.SCAN -> "Encontrá a Miku y Teto en tu galería"
         Tab.REVIEW -> "${state.candidates.size.grouped()} resultados · ${selectedCount.grouped()} marcadas"
         Tab.ORGANIZE -> "Destino: ${MediaRepository.TARGET_DISPLAY}"
+        Tab.STUDIO -> "Imágenes de Anime Studio · ${studioState.images.size.grouped()}"
         Tab.SETTINGS -> "Ajustes del reconocimiento"
     }
 
@@ -111,6 +123,7 @@ fun AppRoot(
                         onScan = { tab = Tab.SCAN },
                     )
                     Tab.ORGANIZE -> OrganizeScreen(state, vm, onReview = { tab = Tab.REVIEW })
+                    Tab.STUDIO -> StudioScreen(studioState, studio)
                     Tab.SETTINGS -> SettingsScreen(state, vm)
                 }
             }

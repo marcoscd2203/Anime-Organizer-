@@ -56,6 +56,8 @@ data class MediaImage(
     val mimeType: String,
     val sizeBytes: Long,
     val dateModified: Long,
+    /** App que creó el archivo (Android 11+), si el sistema lo sabe. */
+    val ownerPackage: String? = null,
 ) {
     val isGif: Boolean get() = mimeType == "image/gif"
 

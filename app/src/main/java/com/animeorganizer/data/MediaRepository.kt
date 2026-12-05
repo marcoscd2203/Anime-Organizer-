@@ -41,6 +41,7 @@ object MediaRepository {
             MediaStore.Images.Media.MIME_TYPE,
             MediaStore.Images.Media.SIZE,
             MediaStore.Images.Media.DATE_MODIFIED,
+            MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
         )
         val result = ArrayList<MediaImage>()
         context.contentResolver.query(
@@ -54,6 +55,7 @@ object MediaRepository {
             val iMime = c.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
             val iSize = c.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
             val iDate = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
+            val iOwner = c.getColumnIndex(MediaStore.MediaColumns.OWNER_PACKAGE_NAME)
             while (c.moveToNext()) {
                 val mime = c.getString(iMime)?.lowercase() ?: continue
                 if (mime !in SUPPORTED) continue
@@ -68,6 +70,7 @@ object MediaRepository {
                     mimeType = mime,
                     sizeBytes = c.getLong(iSize),
                     dateModified = c.getLong(iDate),
+                    ownerPackage = if (iOwner >= 0) c.getString(iOwner) else null,
                 )
             }
         }
@@ -79,6 +82,10 @@ object MediaRepository {
      * MediaStore: no se recomprime ni se copia. Requiere que el usuario haya
      * aceptado antes la solicitud de `MediaStore.createWriteRequest`.
      */
+    /** Envía a la papelera del sistema (recuperable unos 30 días). */
+    fun trashRequest(context: Context, uris: List<Uri>) =
+        MediaStore.createTrashRequest(context.contentResolver, uris, true)
+
     fun moveToTarget(context: Context, image: MediaImage): Boolean =
         moveTo(context, image.uri, TARGET_RELATIVE_PATH, image.name)
 
