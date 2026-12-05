@@ -1,4 +1,4 @@
-# Anime Organizer 1.4
+# Anime Organizer 1.5
 
 App Android (11 o superior) que encuentra imágenes de **Hatsune Miku** y **Kasane Teto** en el
 teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Teto`.
@@ -34,6 +34,11 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 - **Carpetas:** se elige dónde buscar; las fotos de la cámara (DCIM) empiezan excluidas.
 - **Miniaturas del sistema** en lugar de decodificar cada foto completa, preparadas en paralelo
   mientras la IA analiza.
+- **Celulares con procesadores modestos (POCO X7, Samsung A53…):** la primera vez se prueba cuántos
+  núcleos usar: solo los rápidos, rápidos + medianos, o 4. Usar los núcleos lentos hacía ir todo a
+  su ritmo (en GitHub: 2 hilos 677 ms, 4 hilos 699 ms). El modo Rápido analiza a 384 px en vez de
+  448: con las imágenes de prueba se conservaron las 13 de Miku/Teto sin falsos positivos nuevos y
+  es ~26 % más rápido (a 352 px o menos aparecían errores, por eso no se baja más).
 - **Motor de IA automático:** la primera vez se comparan el procesador, XNNPACK y NNAPI, y se usa
   el más rápido que da los mismos resultados.
 - **Varias imágenes por vez (1, 3 o 5):** el modelo convertido normalizaba cada capa promediando

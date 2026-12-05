@@ -50,7 +50,12 @@ class Tagger private constructor(
     val batch: Int,
     /** El modelo admite varias imágenes por pasada (si no, siempre de a una). */
     val supportsBatch: Boolean,
+    /** Núcleos del procesador que usa la IA. */
+    val threads: Int,
 ) : Closeable {
+    /** Resolución con la que se analiza cada imagen. */
+    val imageSize: Int get() = size
+
 
     private val input: FloatBuffer = ByteBuffer
         .allocateDirect(batch * size * size * 3 * 4)
@@ -84,6 +89,7 @@ class Tagger private constructor(
         private const val PREFS = "engine"
         /** Nombre del tamaño de lote variable del modelo (ver scripts/quantize_model.py). */
         private const val BATCH_DIM = "batch"
+        const val DEFAULT_SIZE = 448
 
         /**
          * Carga el modelo incluido en la app. La primera vez (o si cambia el modelo, el
@@ -97,6 +103,8 @@ class Tagger private constructor(
             context: Context,
             maxBatch: Int,
             banned: Set<String> = emptySet(),
+            /** Resolución del análisis (si el modelo admite tamaño variable). */
+            imageSize: Int = DEFAULT_SIZE,
             onStatus: (String) -> Unit = {},
         ): Tagger {
             onStatus("Preparando el modelo…")
@@ -112,78 +120,88 @@ class Tagger private constructor(
             val wanted = maxBatch.coerceAtLeast(1)
             val candidates = Backend.entries.filter { it.name !in banned }
                 .ifEmpty { listOf(Backend.CPU) }
+            val threadOptions = Cpu.threadOptions()
 
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val key = "${modelFile.length()}|${Build.FINGERPRINT}|4|$wanted|${banned.sorted()}"
+            val key = "${modelFile.length()}|${Build.FINGERPRINT}|5|$wanted|$imageSize|${banned.sorted()}"
             val saved = prefs.getString("backend", null)
                 ?.takeIf { prefs.getString("key", null) == key }
                 ?.let { runCatching { Backend.valueOf(it) }.getOrNull() }
                 ?.takeIf { it in candidates }
 
             if (saved != null) {
-                val session = runCatching { createSession(env, modelFile, saved, wanted) }.getOrNull()
+                val threads = prefs.getInt("threads", threadOptions.first())
+                val session = runCatching { createSession(env, modelFile, saved, wanted, threads, imageSize) }.getOrNull()
                 if (session != null) {
-                    return build(env, session, outputIndex, saved, prefs.getLong("ms", 0), wanted, prefs)
+                    return build(env, session, outputIndex, saved, prefs.getLong("ms", 0), wanted, prefs, threads, imageSize)
                 }
             }
 
-            // Prueba de motores con una imagen sintética colorida.
+            // Prueba de motores y de cuántos núcleos usar, con una imagen sintética colorida.
+            // En procesadores con pocos núcleos rápidos (p. ej. 2 rápidos + 6 lentos), usar
+            // también los lentos hace que todo vaya al ritmo del más lento.
             val probe = probeImage()
             var reference: FloatArray? = null
-            var best: Triple<Backend, OrtSession, Long>? = null
+            var best: Choice? = null
             for (backend in candidates) {
-                onStatus("Buscando el motor más rápido para tu celular: ${backend.label}…")
-                val session = runCatching { createSession(env, modelFile, backend, wanted) }.getOrNull() ?: continue
-                try {
-                    val name = session.inputNames.first()
-                    if (backend != Backend.NNAPI) {
-                        val dim = (session.inputInfo.getValue(name).info as TensorInfo).shape.firstOrNull() ?: 1L
-                        prefs.edit().putBoolean("supportsBatch", dim <= 0).apply()
-                    }
-                    val size = inputSize(session, name)
-                    val n = effectiveBatch(session, name, wanted)
-                    val timed = List(minOf(n, 4)) { probe }
-                    val buf = ByteBuffer.allocateDirect(timed.size * size * size * 12)
-                        .order(ByteOrder.nativeOrder()).asFloatBuffer()
-                    val px = IntArray(size * size)
-                    val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-                    val first = infer(session, env, name, size, listOf(probe), buf, px, paint).first() // calentamiento
-                    val t0 = SystemClock.elapsedRealtime()
-                    infer(session, env, name, size, timed, buf, px, paint)
-                    val ms = (SystemClock.elapsedRealtime() - t0) / timed.size
+                val counts = if (backend == Backend.NNAPI) listOf(threadOptions.first()) else threadOptions
+                for (threads in counts) {
+                    onStatus("Buscando la forma más rápida para tu celular: ${backend.label}, $threads núcleos…")
+                    val session = runCatching { createSession(env, modelFile, backend, wanted, threads, imageSize) }
+                        .getOrNull() ?: continue
+                    try {
+                        val name = session.inputNames.first()
+                        if (backend != Backend.NNAPI) {
+                            val dim = (session.inputInfo.getValue(name).info as TensorInfo).shape.firstOrNull() ?: 1L
+                            prefs.edit().putBoolean("supportsBatch", dim <= 0).apply()
+                        }
+                        val size = inputSize(session, name, imageSize)
+                        val n = effectiveBatch(session, name, wanted)
+                        val timed = List(minOf(n, 4)) { probe }
+                        val buf = ByteBuffer.allocateDirect(timed.size * size * size * 12)
+                            .order(ByteOrder.nativeOrder()).asFloatBuffer()
+                        val px = IntArray(size * size)
+                        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+                        val first = infer(session, env, name, size, listOf(probe), buf, px, paint).first() // calentamiento
+                        val t0 = SystemClock.elapsedRealtime()
+                        infer(session, env, name, size, timed, buf, px, paint)
+                        val ms = (SystemClock.elapsedRealtime() - t0) / timed.size
 
-                    val ref = reference
-                    val consistent = if (ref == null) {
-                        reference = first
-                        true
-                    } else {
-                        outputIndex.filter { it >= 0 }.all { abs(first[it] - ref[it]) < 0.05f }
-                    }
-                    if (consistent && (best == null || ms < best.third)) {
-                        best?.second?.close()
-                        best = Triple(backend, session, ms)
-                    } else {
+                        val ref = reference
+                        val consistent = if (ref == null) {
+                            reference = first
+                            true
+                        } else {
+                            outputIndex.filter { it >= 0 }.all { abs(first[it] - ref[it]) < 0.05f }
+                        }
+                        if (consistent && (best == null || ms < best.ms)) {
+                            best?.session?.close()
+                            best = Choice(backend, session, ms, threads)
+                        } else {
+                            session.close()
+                        }
+                    } catch (e: Throwable) {
                         session.close()
                     }
-                } catch (e: Throwable) {
-                    session.close()
                 }
             }
             probe.recycle()
             val chosen = best ?: throw IOException("Ningún motor pudo ejecutar el modelo")
-            prefs.edit().putString("backend", chosen.first.name).putString("key", key)
-                .putLong("ms", chosen.third).apply()
-            return build(env, chosen.second, outputIndex, chosen.first, chosen.third, wanted, prefs)
+            prefs.edit().putString("backend", chosen.backend.name).putString("key", key)
+                .putLong("ms", chosen.ms).putInt("threads", chosen.threads).apply()
+            return build(env, chosen.session, outputIndex, chosen.backend, chosen.ms, wanted, prefs, chosen.threads, imageSize)
         }
+
+        private class Choice(val backend: Backend, val session: OrtSession, val ms: Long, val threads: Int)
 
         private fun build(
             env: OrtEnvironment, session: OrtSession, outputIndex: IntArray, backend: Backend, ms: Long, wanted: Int,
-            prefs: android.content.SharedPreferences,
+            prefs: android.content.SharedPreferences, threads: Int, imageSize: Int,
         ): Tagger {
             val name = session.inputNames.first()
             val first = (session.inputInfo.getValue(name).info as TensorInfo).shape.firstOrNull() ?: 1L
             return Tagger(
-                env, session, name, inputSize(session, name), outputIndex, backend, ms,
+                env, session, name, inputSize(session, name, imageSize), outputIndex, backend, ms,
                 effectiveBatch(session, name, wanted),
                 // Con el acelerador el lote queda fijo y no se puede saber: se usa lo visto antes.
                 supportsBatch = if (backend == Backend.NNAPI && first == 1L) {
@@ -191,12 +209,14 @@ class Tagger private constructor(
                 } else {
                     (first <= 0).also { prefs.edit().putBoolean("supportsBatch", it).apply() }
                 },
+                threads = threads,
             )
         }
 
-        private fun inputSize(session: OrtSession, name: String): Int {
+        /** Tamaño fijo del modelo, o el pedido si el modelo admite cualquiera. */
+        private fun inputSize(session: OrtSession, name: String, wanted: Int): Int {
             val shape = (session.inputInfo.getValue(name).info as TensorInfo).shape
-            return shape.getOrNull(1)?.toInt()?.takeIf { it > 0 } ?: 448
+            return shape.getOrNull(1)?.toInt()?.takeIf { it > 0 } ?: wanted
         }
 
         /** Un modelo con lote fijo en 1 (versiones viejas) solo admite de a una imagen. */
@@ -205,13 +225,17 @@ class Tagger private constructor(
             return if (first > 0) first.toInt().coerceAtMost(wanted) else wanted
         }
 
-        private fun createSession(env: OrtEnvironment, model: File, backend: Backend, batch: Int): OrtSession {
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+        private fun createSession(
+            env: OrtEnvironment, model: File, backend: Backend, batch: Int, threads: Int, size: Int,
+        ): OrtSession {
             return OrtSession.SessionOptions().use { options ->
                 options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                // De a una imagen: tamaño fijo, que el acelerador necesita.
-                // El acelerador necesita tamaño fijo: de a una imagen.
-                if (batch == 1 && backend == Backend.NNAPI) runCatching { options.setSymbolicDimensionValue(BATCH_DIM, 1L) }
+                // El acelerador necesita tamaños fijos: de a una imagen y resolución elegida.
+                if (backend == Backend.NNAPI) {
+                    if (batch == 1) runCatching { options.setSymbolicDimensionValue(BATCH_DIM, 1L) }
+                    runCatching { options.setSymbolicDimensionValue("height", size.toLong()) }
+                    runCatching { options.setSymbolicDimensionValue("width", size.toLong()) }
+                }
                 when (backend) {
                     Backend.CPU -> options.setIntraOpNumThreads(threads)
                     Backend.XNNPACK -> {

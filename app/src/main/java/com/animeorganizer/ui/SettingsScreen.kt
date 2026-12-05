@@ -129,7 +129,8 @@ fun SettingsScreen(state: UiState, vm: Organizer) {
                 Text("Motor de IA: $engine", fontWeight = FontWeight.Medium)
                 Hint(
                     "Elegido automáticamente por ser el más rápido en este celular" +
-                        (if (state.engineMs > 0) " (~${state.engineMs} ms por análisis)." else "."),
+                        (if (state.engineMs > 0) " (~${state.engineMs} ms por imagen, de a ${state.batch})." else ".") +
+                        (if (state.engineThreads > 0) " Usa ${state.engineThreads} núcleos (${com.animeorganizer.ml.Cpu.describe()}) y analiza a ${state.engineSize} px." else ""),
                 )
             }
         }

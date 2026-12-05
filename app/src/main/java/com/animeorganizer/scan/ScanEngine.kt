@@ -398,7 +398,12 @@ class ScanEngine(
         )
     }
 
-    private fun previewSide(mode: SearchMode) = if (mode == SearchMode.THOROUGH) 768 else 512
+    // Miniaturas apenas más grandes que lo que analiza la IA: decodificar menos es más rápido.
+    private fun previewSide(mode: SearchMode) = when (mode) {
+        SearchMode.FAST -> 448
+        SearchMode.BALANCED -> 512
+        SearchMode.THOROUGH -> 768
+    }
 
     private companion object {
         /** Hilos que preparan imágenes mientras la IA trabaja. */

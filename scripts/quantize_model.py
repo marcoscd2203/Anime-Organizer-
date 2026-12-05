@@ -282,6 +282,13 @@ def fix_batch_size(src, dst):
         if len(dims) > 0:
             dims[0].ClearField("dim_value")
             dims[0].dim_param = "batch"
+    # Tamaño de imagen variable: los celulares lentos pueden analizar a menor resolución.
+    for value in model.graph.input:
+        dims = value.type.tensor_type.shape.dim
+        if len(dims) == 4:
+            for k, name in ((1, "height"), (2, "width")):
+                dims[k].ClearField("dim_value")
+                dims[k].dim_param = name
     del model.graph.value_info[:]
     onnx.save(model, dst)
     print(f"Reshape adaptados al lote variable: {patched}")
@@ -378,18 +385,11 @@ def patch_reshapes(model):
             helper.make_node("Sqrt", [p + "_ve"], [p + "_s"]),
             helper.make_node("Div", [p + "_d", p + "_s"], [bn.output[0]]),
         ]
-        # El Reshape de vuelta toma el lote de la entrada.
+        # El Reshape de vuelta usa la forma real de la entrada (lote y tamaño variables).
+        replacement[bn.name].insert(0, helper.make_node("Shape", [reshape.input[0]], [p + "_shape"]))
         for back in consumers.get(bn.output[0], []):
             if back.op_type == "Reshape":
-                bs = get_const(back.input[1])
-                if bs is not None and bs[0] == 1:
-                    name = back.input[1] + "__lote"
-                    if name not in inits:
-                        arr = bs.copy()
-                        arr[0] = -1
-                        g.initializer.append(numpy_helper.from_array(arr.astype(np.int64), name))
-                        inits[name] = g.initializer[-1]
-                    back.input[1] = name
+                back.input[1] = p + "_shape"
         count += 1
 
     # Reemplazar cada BatchNormalization por su cálculo explícito, en el mismo lugar.
@@ -425,7 +425,7 @@ def batch_consistent(path):
     try:
         sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
         inp = sess.get_inputs()[0]
-        size = inp.shape[1] if isinstance(inp.shape[1], int) else 448
+        size = 448
         x = np.random.default_rng(1).uniform(0, 255, (5, size, size, 3)).astype(np.float32)
         together = sess.run(None, {inp.name: x})[0]
         alone = np.concatenate([sess.run(None, {inp.name: x[i:i + 1]})[0] for i in range(5)])
@@ -445,7 +445,7 @@ def report_batch_speed(path, sizes=(1, 3, 5, 10)):
         opts.intra_op_num_threads = 4
         sess = ort.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
         inp = sess.get_inputs()[0]
-        size = inp.shape[1] if isinstance(inp.shape[1], int) else 448
+        size = 448
         for n in sizes:
             x = np.random.default_rng(0).uniform(0, 255, (n, size, size, 3)).astype(np.float32)
             sess.run(None, {inp.name: x})

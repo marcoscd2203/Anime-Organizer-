@@ -73,6 +73,9 @@ data class UiState(
     val batchLimit: Int = 10,
     /** El modelo incluido puede analizar varias imágenes por pasada. */
     val batchSupported: Boolean = false,
+    /** Núcleos que usa la IA y resolución del análisis. */
+    val engineThreads: Int = 0,
+    val engineSize: Int = 0,
 ) {
     val selectedCandidates: List<Candidate>
         get() = candidates.filter { it.uri in selected }
@@ -184,7 +187,7 @@ class Organizer(private val app: Application) {
         scope.launch {
             try {
                 val t = withContext(Dispatchers.IO) {
-                    Tagger.load(app, wantedBatch(), guard.bannedBackends) { msg ->
+                    Tagger.load(app, wantedBatch(), guard.bannedBackends, _state.value.settings.searchMode.imageSize) { msg ->
                         _state.update { it.copy(model = ModelStatus.Loading(msg)) }
                     }
                 }
@@ -193,6 +196,7 @@ class Organizer(private val app: Application) {
                     it.copy(
                         model = ModelStatus.Ready, engine = t.backend.label, engineMs = t.msPerImage, batch = t.batch,
                         batchSupported = t.supportsBatch,
+                        engineThreads = t.threads, engineSize = t.imageSize,
                     )
                 }
                 if (_state.value.resuming) {
@@ -210,7 +214,8 @@ class Organizer(private val app: Application) {
     /** Vuelve a cargar el modelo para usar otra cantidad de imágenes por vez. */
     private fun reloadModel() {
         if (_state.value.scanning || _state.value.model is ModelStatus.Loading) return
-        if (tagger?.batch == wantedBatch()) return
+        val t = tagger
+        if (t != null && t.batch == wantedBatch() && t.imageSize == _state.value.settings.searchMode.imageSize) return
         tagger?.close()
         tagger = null
         loadModel()
@@ -386,6 +391,8 @@ class Organizer(private val app: Application) {
         if (before.batchSize != after.batchSize) {
             guard.batchCap = 0 // El usuario eligió otra cantidad: se vuelve a intentar.
             reloadModel()
+        } else if (before.searchMode.imageSize != after.searchMode.imageSize) {
+            reloadModel() // Otra resolución de análisis.
         }
     }
 

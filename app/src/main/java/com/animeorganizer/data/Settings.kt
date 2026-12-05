@@ -22,24 +22,29 @@ enum class SearchMode(
      * con 1,2 % se descartan ~47 % de las fotos comunes, con 0,4 % ~32 %.
      */
     val colorMin: Float,
+    /**
+     * Resolución del análisis. Medido con imágenes reales: a 384 px se conservaron todas las
+     * de Miku/Teto sin falsos positivos nuevos y es ~26 % más rápido; a 352 o menos aparecen errores.
+     */
+    val imageSize: Int,
 ) {
     FAST(
         "Rápido",
-        "Filtra por color, sin recortes y pocos fotogramas de GIF. Lo más veloz.",
+        "Filtra por color y analiza a 384 px, sin recortes y con pocos fotogramas de GIF. Lo más veloz.",
         colorFilter = true, skipGrayscale = true, gifFrames = 3, crops = 0, nearMissFloor = 0.20f,
-        colorMin = 0.012f,
+        colorMin = 0.012f, imageSize = 384,
     ),
     BALANCED(
         "Equilibrado",
         "Filtra por color, pero incluye manga en blanco y negro. Revisa 2 recortes si una imagen queda cerca.",
         colorFilter = true, skipGrayscale = false, gifFrames = 4, crops = 2, nearMissFloor = 0.30f,
-        colorMin = 0.004f,
+        colorMin = 0.004f, imageSize = 448,
     ),
     THOROUGH(
         "Exhaustivo",
         "Analiza todas las imágenes con la IA y revisa 5 recortes si una queda cerca. Mucho más lento.",
         colorFilter = false, skipGrayscale = false, gifFrames = 8, crops = 5, nearMissFloor = 0.15f,
-        colorMin = 0f,
+        colorMin = 0f, imageSize = 448,
     ),
 }
 
