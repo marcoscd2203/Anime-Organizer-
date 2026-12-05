@@ -107,6 +107,7 @@ class ScanEngine(
         var analyzedByAi = 0
         var errors = 0
         var sinceCheckpoint = 0
+        var lastCheckpoint = SystemClock.elapsedRealtime()
         val scanStart = SystemClock.elapsedRealtime()
 
         coroutineScope {
@@ -132,7 +133,10 @@ class ScanEngine(
                             fromMemory++
                             emit(item.image, item.entry, onResult)
                         }
-                        is Prepared.Filtered -> filtered++
+                        is Prepared.Filtered -> {
+                            filtered++
+                            sinceCheckpoint++ // El filtro también se recuerda.
+                        }
                         is Prepared.Failed -> errors++
                         is Prepared.ToAnalyze -> {
                             val entry = try {
@@ -143,10 +147,7 @@ class ScanEngine(
                             memory[item.image.cacheKey] = entry
                             analyzedByAi++
                             emit(item.image, entry, onResult)
-                            if (++sinceCheckpoint >= CHECKPOINT_EVERY) {
-                                sinceCheckpoint = 0
-                                onCheckpoint() // Si la app se cierra, no se pierde lo analizado.
-                            }
+                            sinceCheckpoint++
                         }
                     }
                 } catch (e: CancellationException) {
@@ -155,6 +156,15 @@ class ScanEngine(
                     errors++ // Archivo dañado, sin permiso o demasiado grande.
                 }
                 done++
+                // Guardado frecuente: si Android cierra la app, no se pierde lo analizado.
+                val now = SystemClock.elapsedRealtime()
+                if (sinceCheckpoint > 0 &&
+                    (sinceCheckpoint >= CHECKPOINT_EVERY || now - lastCheckpoint >= CHECKPOINT_MS)
+                ) {
+                    sinceCheckpoint = 0
+                    lastCheckpoint = now
+                    onCheckpoint()
+                }
                 if (done % PROGRESS_EVERY == 0 || done == toScan.size) {
                     val seconds = (SystemClock.elapsedRealtime() - scanStart) / 1000f
                     val rate = if (seconds > 1f) done / seconds else null
@@ -314,7 +324,8 @@ class ScanEngine(
         val COLOR_MIN_ANY_MODE = SearchMode.entries.filter { it.colorFilter }.minOf { it.colorMin }
         /** Solo se calcula el SHA-256 (lento) de imágenes que podrían interesar. */
         const val SHA_FLOOR = 0.2f
-        const val CHECKPOINT_EVERY = 200
+        const val CHECKPOINT_EVERY = 100
+        const val CHECKPOINT_MS = 30_000L
         const val PROGRESS_EVERY = 5
     }
 }

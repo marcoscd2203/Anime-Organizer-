@@ -1,4 +1,4 @@
-# Anime Organizer 0.7
+# Anime Organizer 0.8
 
 App Android (11 o superior) que encuentra imágenes de **Hatsune Miku** y **Kasane Teto** en el
 teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Teto`.
@@ -17,8 +17,12 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 - **Niveles de confianza:** Seguras, Probables y Dudosas (cerca del umbral, se muestran sin marcar).
 - **GIF animados:** varios fotogramas repartidos (hasta 3, 4 u 8 según el modo); se detiene en
   cuanto encuentra al personaje o si el primer fotograma no tiene indicios.
-- **Memoria de escaneo:** se guarda lo que la IA vio en cada imagen. Volver a escanear solo analiza
-  las imágenes nuevas o modificadas, y cambiar la sensibilidad actualiza los resultados al instante.
+- **Memoria de escaneo:** se guarda lo que la IA vio en cada imagen (también las descartadas por
+  el filtro de color), cada 30 segundos durante la búsqueda. Volver a escanear solo analiza las
+  imágenes nuevas o modificadas, y cambiar la sensibilidad actualiza los resultados al instante.
+  Cada imagen se reconoce por nombre, tamaño y fecha, así que se recuerda aunque se mueva de carpeta.
+  Para que la memoria sobreviva a las actualizaciones, la APK se firma siempre con la misma clave
+  (secretos `SIGNING_KEYSTORE_B64` y `SIGNING_PASSWORD` del repositorio).
 - **Duplicados:** copias exactas (SHA-256) y casi iguales (dHash), comparadas también con lo que ya
   está en la carpeta de destino. Se muestran como "Repetidas" y no se marcan solas.
 

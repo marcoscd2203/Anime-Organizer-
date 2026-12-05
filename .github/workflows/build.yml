@@ -39,8 +39,24 @@ jobs:
         continue-on-error: true
         run: python3 scripts/check_color_filter.py app/src/main/assets/model.onnx app/src/main/assets/selected_tags.csv model-cache/test-images model-cache/generic-images
 
+      - name: Preparar la firma fija
+        # Con la misma clave en cada versión, Android actualiza sin desinstalar
+        # y la app conserva la memoria de escaneo.
+        env:
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/anime-organizer.jks"
+            echo "SIGNING_KEYSTORE=$RUNNER_TEMP/anime-organizer.jks" >> "$GITHUB_ENV"
+            echo "Firma fija configurada."
+          else
+            echo "::warning::Falta el secreto SIGNING_KEYSTORE_B64: la APK se firma con una clave temporal y no se podrá actualizar sin desinstalar."
+          fi
+
       - name: Compilar
         # El runner de GitHub ya trae el SDK de Android (ANDROID_HOME).
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace

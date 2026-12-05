@@ -62,7 +62,11 @@ data class MediaImage(
     val isGif: Boolean get() = mimeType == "image/gif"
 
     /** Cambia si el archivo se modifica: así se sabe si hay que volver a analizarlo. */
-    val cacheKey: String get() = "$uri|$dateModified|$sizeBytes"
+    /**
+     * Identifica la imagen en la memoria de escaneo por nombre, tamaño y fecha, no por su
+     * URI: así se reconoce aunque se mueva de carpeta o Android vuelva a indexar la galería.
+     */
+    val cacheKey: String get() = "$name|$sizeBytes|$dateModified"
 }
 
 /** Lo que el modelo vio en una imagen, sin aplicar todavía ningún umbral. */

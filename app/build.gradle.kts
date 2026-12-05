@@ -12,8 +12,8 @@ android {
         applicationId = "com.animeorganizer"
         minSdk = 30
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.7"
+        versionCode = 11
+        versionName = "0.8"
 
         // Solo procesadores de celular (ARM). Los x86 son para emuladores
         // y sumaban ~40 MB a la APK.
@@ -22,9 +22,26 @@ android {
         }
     }
 
+    // Firma fija: si cada compilación usa una clave distinta, Android no deja actualizar
+    // (hay que desinstalar y se borra la memoria de escaneo). La clave vive en los
+    // secretos del repositorio, nunca en el código.
+    val keystorePath = System.getenv("SIGNING_KEYSTORE")
+    val fixedSigning = keystorePath != null && file(keystorePath).exists()
+    if (fixedSigning) {
+        signingConfigs {
+            create("fixed") {
+                storeFile = file(keystorePath!!)
+                storePassword = System.getenv("SIGNING_PASSWORD")
+                keyAlias = System.getenv("SIGNING_ALIAS") ?: "animeorganizer"
+                keyPassword = System.getenv("SIGNING_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         // La APK que se publica es la de depuración: se optimiza con R8 para que pese menos.
         debug {
+            if (fixedSigning) signingConfig = signingConfigs.getByName("fixed")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
