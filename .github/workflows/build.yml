@@ -6,6 +6,9 @@ on:
     branches: [main]
     paths-ignore: ['**.md']
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -44,3 +47,14 @@ jobs:
         with:
           name: AnimeOrganizer
           path: dist/AnimeOrganizer.apk
+
+      - name: Publicar en Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          gh release delete "v$v" --yes --cleanup-tag || true
+          gh release create "v$v" dist/AnimeOrganizer.apk \
+            --title "Anime Organizer $v" \
+            --notes "APK de prueba (debug), compilada automáticamente desde main. Todavía no probada en un teléfono." \
+            --prerelease
