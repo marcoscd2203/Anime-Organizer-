@@ -114,7 +114,7 @@ class Tagger private constructor(
                 .ifEmpty { listOf(Backend.CPU) }
 
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val key = "${modelFile.length()}|${Build.FINGERPRINT}|3|$wanted|${banned.sorted()}"
+            val key = "${modelFile.length()}|${Build.FINGERPRINT}|4|$wanted|${banned.sorted()}"
             val saved = prefs.getString("backend", null)
                 ?.takeIf { prefs.getString("key", null) == key }
                 ?.let { runCatching { Backend.valueOf(it) }.getOrNull() }
@@ -136,6 +136,10 @@ class Tagger private constructor(
                 val session = runCatching { createSession(env, modelFile, backend, wanted) }.getOrNull() ?: continue
                 try {
                     val name = session.inputNames.first()
+                    if (backend != Backend.NNAPI) {
+                        val dim = (session.inputInfo.getValue(name).info as TensorInfo).shape.firstOrNull() ?: 1L
+                        prefs.edit().putBoolean("supportsBatch", dim <= 0).apply()
+                    }
                     val size = inputSize(session, name)
                     val n = effectiveBatch(session, name, wanted)
                     val timed = List(minOf(n, 4)) { probe }
@@ -181,11 +185,11 @@ class Tagger private constructor(
             return Tagger(
                 env, session, name, inputSize(session, name), outputIndex, backend, ms,
                 effectiveBatch(session, name, wanted),
-                // Con 1 por vez el lote se fija y no se puede saber: se usa lo medido antes.
-                supportsBatch = if (wanted > 1) {
-                    (first <= 0).also { prefs.edit().putBoolean("supportsBatch", it).apply() }
-                } else {
+                // Con el acelerador el lote queda fijo y no se puede saber: se usa lo visto antes.
+                supportsBatch = if (backend == Backend.NNAPI && first == 1L) {
                     prefs.getBoolean("supportsBatch", false)
+                } else {
+                    (first <= 0).also { prefs.edit().putBoolean("supportsBatch", it).apply() }
                 },
             )
         }
@@ -206,7 +210,8 @@ class Tagger private constructor(
             return OrtSession.SessionOptions().use { options ->
                 options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
                 // De a una imagen: tamaño fijo, que el acelerador necesita.
-                if (batch == 1) runCatching { options.setSymbolicDimensionValue(BATCH_DIM, 1L) }
+                // El acelerador necesita tamaño fijo: de a una imagen.
+                if (batch == 1 && backend == Backend.NNAPI) runCatching { options.setSymbolicDimensionValue(BATCH_DIM, 1L) }
                 when (backend) {
                     Backend.CPU -> options.setIntraOpNumThreads(threads)
                     Backend.XNNPACK -> {

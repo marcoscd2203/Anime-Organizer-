@@ -61,8 +61,8 @@ data class AppSettings(
 ) {
     companion object {
         const val DEFAULT_THRESHOLD = 0.60f
-        const val DEFAULT_BATCH = 5
-        val BATCH_OPTIONS = listOf(1, 5, 10)
+        const val DEFAULT_BATCH = 1
+        val BATCH_OPTIONS = listOf(1, 3, 5)
     }
 }
 
@@ -78,7 +78,7 @@ class SettingsStore(context: Context) {
             .getOrDefault(SearchMode.FAST),
         excludedFolders = prefs.getStringSet("excludedFolders", emptySet())?.toSet() ?: emptySet(),
         foldersInitialized = prefs.getBoolean("foldersInitialized", false),
-        batchSize = prefs.getInt("batchSize", AppSettings.DEFAULT_BATCH),
+        batchSize = prefs.getInt("batchSize2", AppSettings.DEFAULT_BATCH),
     )
 
     fun save(s: AppSettings) {
@@ -90,7 +90,7 @@ class SettingsStore(context: Context) {
             putString("searchMode", s.searchMode.name)
             putStringSet("excludedFolders", s.excludedFolders)
             putBoolean("foldersInitialized", s.foldersInitialized)
-            putInt("batchSize", s.batchSize)
+            putInt("batchSize2", s.batchSize)
         }.apply()
     }
 }

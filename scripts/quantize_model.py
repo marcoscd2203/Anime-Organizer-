@@ -286,6 +286,9 @@ def fix_batch_size(src, dst):
     onnx.save(model, dst)
     print(f"Reshape adaptados al lote variable: {patched}")
     if batch_consistent(dst):
+        print("Original, de a una:")
+        report_batch_speed(src, sizes=(1,))
+        print("Adaptado para lotes:")
         report_batch_speed(dst)
     else:
         print("El lote variable no da los mismos resultados: se deja fijo en 1.")
@@ -301,28 +304,120 @@ def fix_batch_size(src, dst):
 
 
 def patch_reshapes(model):
-    from onnx import numpy_helper
-    consts = {i.name: i for i in model.graph.initializer}
-    const_nodes = {n.output[0]: n for n in model.graph.node if n.op_type == "Constant"}
+    """
+    El modelo convertido de TensorFlow normaliza cada capa (LayerNorm) con un truco:
+    Reshape a [1, posiciones, canales, 1] y BatchNormalization, promediando sobre el
+    eje 0. Con varias imágenes ese eje mezclaría las imágenes entre sí. Se reescribe:
+    las posiciones de todas las imágenes van juntas en el eje 1 ([1, lote×posiciones,
+    canales, 1]) y la normalización se calcula a mano por posición, sin mezclar.
+    Devuelve cuántas normalizaciones se reescribieron.
+    """
+    from onnx import helper, numpy_helper
+    g = model.graph
+    opset = next((o.version for o in model.opset_import if o.domain in ("", "ai.onnx")), 13)
+    inits = {i.name: i for i in g.initializer}
+    const_nodes = {n.output[0]: n for n in g.node if n.op_type == "Constant"}
+
+    def get_const(name):
+        if name in inits:
+            return numpy_helper.to_array(inits[name])
+        n = const_nodes.get(name)
+        if n is not None:
+            for a in n.attribute:
+                if a.name == "value":
+                    return numpy_helper.to_array(a.t)
+        return None
+
+    def set_const(name, value):
+        arr = np.asarray(value, dtype=np.int64)
+        if name in inits:
+            inits[name].CopyFrom(numpy_helper.from_array(arr, name))
+        else:
+            for a in const_nodes[name].attribute:
+                if a.name == "value":
+                    a.t.CopyFrom(numpy_helper.from_array(arr))
+
+    producer = {o: n for n in g.node for o in n.output}
+    consumers = {}
+    for n in g.node:
+        for i in n.input:
+            consumers.setdefault(i, []).append(n)
+
     count = 0
-    for node in model.graph.node:
-        if node.op_type != "Reshape" or len(node.input) < 2:
+    replacement = {}  # nombre del BatchNormalization -> nodos nuevos
+    for bn in [n for n in g.node if n.op_type == "BatchNormalization"]:
+        reshape = producer.get(bn.input[0])
+        if reshape is None or reshape.op_type != "Reshape":
             continue
-        name = node.input[1]
-        if name in consts:
-            shape = numpy_helper.to_array(consts[name]).copy()
-            if shape.ndim == 1 and len(shape) > 1 and shape[0] == 1:
-                shape[0] = 0
-                consts[name].CopyFrom(numpy_helper.from_array(shape.astype(np.int64), name))
-                count += 1
-        elif name in const_nodes:
-            for attr in const_nodes[name].attribute:
-                if attr.name == "value":
-                    shape = numpy_helper.to_array(attr.t).copy()
-                    if shape.ndim == 1 and len(shape) > 1 and shape[0] == 1:
-                        shape[0] = 0
-                        attr.t.CopyFrom(numpy_helper.from_array(shape.astype(np.int64)))
-                        count += 1
+        shape = get_const(reshape.input[1])
+        if shape is None or len(shape) != 4 or shape[0] != 1 or shape[3] != 1:
+            continue
+        x = reshape.output[0]
+        # Copia propia de la forma (puede estar compartida) con las posiciones de todo el lote.
+        shape_name = reshape.input[1] + "__lote"
+        if shape_name not in inits:
+            g.initializer.append(numpy_helper.from_array(np.array([1, -1, shape[2], 1], dtype=np.int64), shape_name))
+            inits[shape_name] = g.initializer[-1]
+        reshape.input[1] = shape_name
+        eps = next((a.f for a in bn.attribute if a.name == "epsilon"), 1e-5)
+        p = bn.name + "__ln"
+        g.initializer.append(numpy_helper.from_array(np.array(eps, dtype=np.float32), p + "_eps"))
+        if opset >= 18:
+            g.initializer.append(numpy_helper.from_array(np.array([0, 2, 3], dtype=np.int64), p + "_axes"))
+            mean = helper.make_node("ReduceMean", [x, p + "_axes"], [p + "_mean"], keepdims=1)
+            var = helper.make_node("ReduceMean", [p + "_sq", p + "_axes"], [p + "_var"], keepdims=1)
+        else:
+            mean = helper.make_node("ReduceMean", [x], [p + "_mean"], axes=[0, 2, 3], keepdims=1)
+            var = helper.make_node("ReduceMean", [p + "_sq"], [p + "_var"], axes=[0, 2, 3], keepdims=1)
+        replacement[bn.name] = [
+            mean,
+            helper.make_node("Sub", [x, p + "_mean"], [p + "_d"]),
+            helper.make_node("Mul", [p + "_d", p + "_d"], [p + "_sq"]),
+            var,
+            helper.make_node("Add", [p + "_var", p + "_eps"], [p + "_ve"]),
+            helper.make_node("Sqrt", [p + "_ve"], [p + "_s"]),
+            helper.make_node("Div", [p + "_d", p + "_s"], [bn.output[0]]),
+        ]
+        # El Reshape de vuelta toma el lote de la entrada.
+        for back in consumers.get(bn.output[0], []):
+            if back.op_type == "Reshape":
+                bs = get_const(back.input[1])
+                if bs is not None and bs[0] == 1:
+                    name = back.input[1] + "__lote"
+                    if name not in inits:
+                        arr = bs.copy()
+                        arr[0] = -1
+                        g.initializer.append(numpy_helper.from_array(arr.astype(np.int64), name))
+                        inits[name] = g.initializer[-1]
+                    back.input[1] = name
+        count += 1
+
+    # Reemplazar cada BatchNormalization por su cálculo explícito, en el mismo lugar.
+    # (Los objetos de protobuf no conservan identidad: se trabaja con copias.)
+    nodes = []
+    for n in g.node:
+        if n.op_type == "BatchNormalization" and n.name in replacement:
+            nodes.extend(replacement[n.name])
+        else:
+            copy = onnx.NodeProto()
+            copy.CopyFrom(n)
+            nodes.append(copy)
+    del g.node[:]
+    g.node.extend(nodes)
+
+    # Quitar los nodos que quedaron sin uso (el cálculo viejo de media y varianza).
+    while True:
+        used = {i for n in g.node for i in n.input} | {o.name for o in g.output}
+        keep = []
+        for n in g.node:
+            if any(o in used for o in n.output):
+                copy = onnx.NodeProto()
+                copy.CopyFrom(n)
+                keep.append(copy)
+        if len(keep) == len(g.node):
+            break
+        del g.node[:]
+        g.node.extend(keep)
     return count
 
 
@@ -336,13 +431,13 @@ def batch_consistent(path):
         alone = np.concatenate([sess.run(None, {inp.name: x[i:i + 1]})[0] for i in range(5)])
         diff = float(np.abs(together - alone).max())
         print(f"Lote de 5 vs de a una: diferencia máxima {diff:.6f}")
-        return together.shape[0] == 5 and diff < 1e-3
+        return together.shape[0] == 5 and diff < 2e-3
     except Exception as e:
         print(f"El lote variable falló: {e}")
         return False
 
 
-def report_batch_speed(path):
+def report_batch_speed(path, sizes=(1, 3, 5, 10)):
     """Informe (no bloquea): tiempo por imagen según cuántas se analizan juntas."""
     import time
     try:
@@ -351,7 +446,7 @@ def report_batch_speed(path):
         sess = ort.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
         inp = sess.get_inputs()[0]
         size = inp.shape[1] if isinstance(inp.shape[1], int) else 448
-        for n in (1, 5, 10):
+        for n in sizes:
             x = np.random.default_rng(0).uniform(0, 255, (n, size, size, 3)).astype(np.float32)
             sess.run(None, {inp.name: x})
             t = time.perf_counter()

@@ -500,7 +500,8 @@ fun BatchSelector(state: UiState, vm: Organizer) {
     }
     Hint(
         buildString {
-            append("La IA analiza varias imágenes juntas en cada pasada. ")
+            append("La IA analiza varias imágenes juntas en cada pasada. En procesadores de celular no siempre es más rápido: ")
+            append("compará los ms por imagen en Ajustes → Velocidad. ")
             if (state.batch < state.settings.batchSize) {
                 append("Ahora usa ${state.batch} por vez")
                 append(if (state.batchLimit < state.settings.batchSize) " (límite de memoria de este celular)." else " (se redujo tras un cierre por memoria).")
