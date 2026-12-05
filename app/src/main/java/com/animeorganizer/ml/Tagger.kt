@@ -206,7 +206,7 @@ class Tagger private constructor(
             return OrtSession.SessionOptions().use { options ->
                 options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
                 // De a una imagen: tamaño fijo, que el acelerador necesita.
-                if (batch == 1) runCatching { options.addFreeDimensionOverrideByName(BATCH_DIM, 1L) }
+                if (batch == 1) runCatching { options.setSymbolicDimensionValue(BATCH_DIM, 1L) }
                 when (backend) {
                     Backend.CPU -> options.setIntraOpNumThreads(threads)
                     Backend.XNNPACK -> {
