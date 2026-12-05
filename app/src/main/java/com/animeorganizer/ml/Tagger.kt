@@ -48,6 +48,8 @@ class Tagger private constructor(
     val msPerImage: Long,
     /** Imágenes que se analizan juntas en una sola pasada del modelo. */
     val batch: Int,
+    /** El modelo admite varias imágenes por pasada (si no, siempre de a una). */
+    val supportsBatch: Boolean,
 ) : Closeable {
 
     private val input: FloatBuffer = ByteBuffer
@@ -88,8 +90,8 @@ class Tagger private constructor(
          * sistema o las imágenes por vez) prueba los motores disponibles y se queda con
          * el más rápido que da los mismos resultados que el procesador.
          *
-         * Con [maxBatch] = 1 el lote queda fijo en 1, lo que permite usar el acelerador
-         * (NNAPI). Con más de 1 el lote es variable y se usa el procesador.
+         * Con [maxBatch] = 1 el lote queda fijo en 1, como necesita el acelerador (NNAPI).
+         * Si el modelo trae el lote fijo en 1, siempre se analiza de a una.
          */
         fun load(
             context: Context,
@@ -108,7 +110,7 @@ class Tagger private constructor(
             val outputIndex = TrackedTags.all.map { position[it] ?: -1 }.toIntArray()
             val env = OrtEnvironment.getEnvironment()
             val wanted = maxBatch.coerceAtLeast(1)
-            val candidates = Backend.entries.filter { it.name !in banned && (wanted == 1 || it != Backend.NNAPI) }
+            val candidates = Backend.entries.filter { it.name !in banned }
                 .ifEmpty { listOf(Backend.CPU) }
 
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -121,7 +123,7 @@ class Tagger private constructor(
             if (saved != null) {
                 val session = runCatching { createSession(env, modelFile, saved, wanted) }.getOrNull()
                 if (session != null) {
-                    return build(env, session, outputIndex, saved, prefs.getLong("ms", 0), wanted)
+                    return build(env, session, outputIndex, saved, prefs.getLong("ms", 0), wanted, prefs)
                 }
             }
 
@@ -167,16 +169,24 @@ class Tagger private constructor(
             val chosen = best ?: throw IOException("Ningún motor pudo ejecutar el modelo")
             prefs.edit().putString("backend", chosen.first.name).putString("key", key)
                 .putLong("ms", chosen.third).apply()
-            return build(env, chosen.second, outputIndex, chosen.first, chosen.third, wanted)
+            return build(env, chosen.second, outputIndex, chosen.first, chosen.third, wanted, prefs)
         }
 
         private fun build(
             env: OrtEnvironment, session: OrtSession, outputIndex: IntArray, backend: Backend, ms: Long, wanted: Int,
+            prefs: android.content.SharedPreferences,
         ): Tagger {
             val name = session.inputNames.first()
+            val first = (session.inputInfo.getValue(name).info as TensorInfo).shape.firstOrNull() ?: 1L
             return Tagger(
                 env, session, name, inputSize(session, name), outputIndex, backend, ms,
                 effectiveBatch(session, name, wanted),
+                // Con 1 por vez el lote se fija y no se puede saber: se usa lo medido antes.
+                supportsBatch = if (wanted > 1) {
+                    (first <= 0).also { prefs.edit().putBoolean("supportsBatch", it).apply() }
+                } else {
+                    prefs.getBoolean("supportsBatch", false)
+                },
             )
         }
 
@@ -196,7 +206,7 @@ class Tagger private constructor(
             return OrtSession.SessionOptions().use { options ->
                 options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
                 // De a una imagen: tamaño fijo, que el acelerador necesita.
-                if (batch == 1) runCatching { options.addFreeDimensionOverrideByName(BATCH_DIM, 1) }
+                if (batch == 1) runCatching { options.addFreeDimensionOverrideByName(BATCH_DIM, 1L) }
                 when (backend) {
                     Backend.CPU -> options.setIntraOpNumThreads(threads)
                     Backend.XNNPACK -> {

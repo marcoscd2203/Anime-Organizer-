@@ -36,9 +36,10 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
   mientras la IA analiza.
 - **Motor de IA automático:** la primera vez se comparan el procesador, XNNPACK y NNAPI, y se usa
   el más rápido que da los mismos resultados.
-- **Varias imágenes por vez:** la IA analiza 1, 5 o 10 imágenes juntas en cada pasada (5 por
-  defecto). Los celulares con poca memoria quedan limitados (≥7 GB: 10, ≥5 GB: 5, ≥3,5 GB: 2).
-  Con 1 por vez se puede usar el acelerador NNAPI; con más, el procesador.
+- **Varias imágenes por vez:** la app sabe analizar lotes de 1, 5 o 10 imágenes, pero el modelo
+  actual trae el lote 1 escrito por dentro. Al compilar se intenta adaptarlo y se verifica que 5
+  imágenes juntas den lo mismo que de a una; hoy no pasa la verificación (diferencia 0,42), así que
+  se analiza de a una y el ajuste no se muestra. Si un modelo futuro pasa, el ajuste aparece solo.
 - **Recuperación si la app se cierra:** se detecta el motivo (falta de memoria, error del motor de
   IA, imagen dañada) y la búsqueda se retoma sola desde donde quedó, con menos imágenes por vez y,
   si falló el acelerador, con el procesador. Las imágenes que se estaban procesando se revisan al

@@ -71,6 +71,8 @@ data class UiState(
     val batch: Int = 1,
     /** Máximo de imágenes por vez que admite la memoria de este celular. */
     val batchLimit: Int = 10,
+    /** El modelo incluido puede analizar varias imágenes por pasada. */
+    val batchSupported: Boolean = false,
 ) {
     val selectedCandidates: List<Candidate>
         get() = candidates.filter { it.uri in selected }
@@ -188,7 +190,10 @@ class Organizer(private val app: Application) {
                 }
                 tagger = t
                 _state.update {
-                    it.copy(model = ModelStatus.Ready, engine = t.backend.label, engineMs = t.msPerImage, batch = t.batch)
+                    it.copy(
+                        model = ModelStatus.Ready, engine = t.backend.label, engineMs = t.msPerImage, batch = t.batch,
+                        batchSupported = t.supportsBatch,
+                    )
                 }
                 if (_state.value.resuming) {
                     startScan() // Marca "escaneando" antes de soltar "retomando".

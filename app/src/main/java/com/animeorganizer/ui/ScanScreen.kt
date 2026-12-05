@@ -439,6 +439,8 @@ fun Hint(text: String) {
 /** Cuántas imágenes analiza la IA juntas en cada pasada. */
 @Composable
 fun BatchSelector(state: UiState, vm: Organizer) {
+    // El modelo actual no da resultados iguales analizando varias juntas: va de a una.
+    if (!state.batchSupported) return
     val options = AppSettings.BATCH_OPTIONS
     Text("Imágenes por vez", fontWeight = FontWeight.Medium)
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
