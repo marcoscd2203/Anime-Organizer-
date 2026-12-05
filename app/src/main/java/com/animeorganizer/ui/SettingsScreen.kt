@@ -184,6 +184,13 @@ private fun UpdatesCard() {
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         canInstall = updater.canInstall()
     }
+    // Progreso de la descarga (la hace Android en segundo plano).
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) {
+            updater.pollProgress()
+            kotlinx.coroutines.delay(1000)
+        }
+    }
     SectionCard("Actualizaciones", icon = Icons.Outlined.SystemUpdate, subtitle = "Versión instalada: ${updater.currentVersion}") {
         SwitchRow(
             title = "Actualizar sola",

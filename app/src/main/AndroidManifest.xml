@@ -55,6 +55,11 @@
                 android:value="Análisis local con IA de las imágenes del usuario, iniciado por el usuario." />
         </service>
         <receiver android:name=".update.InstallReceiver" android:exported="false" />
+        <receiver android:name=".update.DownloadReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".update.UpdatedReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

@@ -68,7 +68,12 @@ class Updater(private val context: Context) {
     )
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
-    private val apk get() = File(context.filesDir, "updates/AnimeOrganizer.apk")
+    private val downloads get() = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+        ?: throw IOException("no hay almacenamiento para descargar")
+
+    private fun apkFor(version: String) = File(downloads, "AnimeOrganizer-$version.apk")
+
+    private val downloadManager get() = context.getSystemService(android.app.DownloadManager::class.java)
 
     val currentVersion: String =
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
@@ -141,8 +146,16 @@ class Updater(private val context: Context) {
                 status("Versión ${release.version} disponible: se descarga cuando haya Wi-Fi.")
                 return@withContext false
             }
-            download(release)
-            verify(release.version)
+            val apk = apkFor(release.version)
+            if (!isDownloaded(release, apk)) {
+                // La descarga la hace Android (sigue aunque se cierre la app y retoma si se corta).
+                if (!downloadInProgress(release.version)) startDownload(release, apk, manual)
+            }
+            if (!isDownloaded(release, apk)) {
+                status("Descargando la versión ${release.version}… (ver la notificación)")
+                return@withContext true
+            }
+            verify(release.version, apk)
             if (isScanning()) {
                 status("Versión ${release.version} lista: se instala cuando termine la búsqueda.")
                 return@withContext false // WorkManager reintenta más tarde.
@@ -153,7 +166,7 @@ class Updater(private val context: Context) {
                 return@withContext true
             }
             status("Instalando la versión ${release.version}…")
-            install(release.version)
+            install(release.version, apk)
             true
         } catch (e: Exception) {
             status("No se pudo actualizar: ${e.message ?: e.javaClass.simpleName}")
@@ -191,55 +204,85 @@ class Updater(private val context: Context) {
         }
     }
 
-    private fun download(release: Release) {
-        val done = File(apk.parentFile, "${release.version}.ok")
-        if (apk.exists() && done.exists() && (release.size <= 0 || apk.length() == release.size)) return
-        apk.parentFile?.mkdirs()
-        apk.parentFile?.listFiles()?.forEach { it.delete() }
-        status("Descargando la versión ${release.version}…")
-        val tmp = File(apk.parentFile, "download.tmp")
-        val conn = (URL(release.url).openConnection() as HttpURLConnection).apply {
-            setRequestProperty("User-Agent", "AnimeOrganizer-Updater")
-            instanceFollowRedirects = true
-            connectTimeout = 20_000
-            readTimeout = 60_000
-        }
-        try {
-            if (conn.responseCode != 200) throw IOException("La descarga respondió ${conn.responseCode}")
-            val total = if (release.size > 0) release.size else conn.contentLengthLong
-            var read = 0L
-            var lastShown = -1
-            conn.inputStream.use { input ->
-                tmp.outputStream().use { out ->
-                    val buf = ByteArray(1 shl 16)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        read += n
-                        if (total > 0) {
-                            val pct = (read * 100 / total).toInt()
-                            if (pct != lastShown) {
-                                lastShown = pct
-                                _state.update { it.copy(progress = pct / 100f) }
-                                notifyProgress(release.version, pct)
-                            }
-                        }
-                    }
-                }
+    private fun isDownloaded(release: Release, apk: File): Boolean =
+        prefs.getString("downloaded", null) == release.version && apk.exists() &&
+            (release.size <= 0 || apk.length() == release.size)
+
+    /** Hay una descarga de esta versión en curso (o en pausa esperando red). */
+    private fun downloadInProgress(version: String): Boolean {
+        val id = prefs.getLong("downloadId", -1)
+        if (id < 0 || prefs.getString("downloadVersion", null) != version) return false
+        return when (queryDownload(id)?.first) {
+            android.app.DownloadManager.STATUS_PENDING,
+            android.app.DownloadManager.STATUS_RUNNING,
+            android.app.DownloadManager.STATUS_PAUSED -> true
+            android.app.DownloadManager.STATUS_SUCCESSFUL -> {
+                prefs.edit().putString("downloaded", version).apply()
+                true // El receptor de la descarga sigue con la instalación.
             }
-            if (total > 0 && read != total) throw IOException("descarga incompleta")
-            tmp.renameTo(apk)
-            done.createNewFile()
-        } finally {
-            conn.disconnect()
-            tmp.delete()
-            cancelNotification(PROGRESS_ID)
+            else -> false
+        }
+    }
+
+    private fun startDownload(release: Release, apk: File, manual: Boolean) {
+        // Se borran descargas viejas o fallidas.
+        prefs.getLong("downloadId", -1).takeIf { it >= 0 }?.let { runCatching { downloadManager.remove(it) } }
+        downloads.listFiles()?.forEach { it.delete() }
+        val request = android.app.DownloadManager.Request(android.net.Uri.parse(release.url))
+            .setTitle("Anime Organizer ${release.version}")
+            .setDescription("Actualización")
+            .setMimeType("application/vnd.android.package-archive")
+            .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE)
+            .setAllowedOverMetered(manual || !_state.value.wifiOnly)
+            .setAllowedOverRoaming(false)
+            .setDestinationUri(android.net.Uri.fromFile(apk))
+        val id = downloadManager.enqueue(request)
+        prefs.edit().putLong("downloadId", id).putString("downloadVersion", release.version)
+            .remove("downloaded").apply()
+    }
+
+    /** Estado y progreso (bytes, total) de una descarga. */
+    private fun queryDownload(id: Long): Triple<Int, Long, Long>? = runCatching {
+        downloadManager.query(android.app.DownloadManager.Query().setFilterById(id)).use { c ->
+            if (!c.moveToFirst()) return@use null
+            Triple(
+                c.getInt(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS)),
+                c.getLong(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
+                c.getLong(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_TOTAL_SIZE_BYTES)),
+            )
+        }
+    }.getOrNull()
+
+    /** Para la pantalla de Ajustes: actualiza la barra de progreso de la descarga. */
+    fun pollProgress() {
+        val id = prefs.getLong("downloadId", -1)
+        if (id < 0 || prefs.getString("downloaded", null) != null) return
+        val (st, done, total) = queryDownload(id) ?: return
+        val running = st == android.app.DownloadManager.STATUS_RUNNING || st == android.app.DownloadManager.STATUS_PENDING
+        _state.update { it.copy(progress = if (running && total > 0) done.toFloat() / total else null) }
+        if (st == android.app.DownloadManager.STATUS_PAUSED) {
+            status("Descarga en pausa: esperando " + if (_state.value.wifiOnly) "Wi-Fi…" else "conexión…")
+        }
+    }
+
+    /** Android terminó una descarga: si es la nuestra, se verifica e instala. */
+    fun onDownloadComplete(id: Long) {
+        if (id != prefs.getLong("downloadId", -1)) return
+        val version = prefs.getString("downloadVersion", null) ?: return
+        val (st, _, _) = queryDownload(id) ?: return
+        _state.update { it.copy(progress = null) }
+        if (st == android.app.DownloadManager.STATUS_SUCCESSFUL) {
+            prefs.edit().putString("downloaded", version).apply()
+            status("Versión $version descargada: verificando…")
+            checkNow() // Verificar e instalar (espera si hay una búsqueda en curso).
+        } else {
+            prefs.edit().remove("downloadId").apply()
+            status("La descarga de la versión $version falló; se reintenta en la próxima revisión.")
         }
     }
 
     /** Misma app, versión más nueva y firmada con la misma clave; si no, se descarta. */
-    private fun verify(version: String) {
+    private fun verify(version: String, apk: File) {
         val pm = context.packageManager
         val archive = pm.getPackageArchiveInfo(apk.path, PackageManager.GET_SIGNING_CERTIFICATES)
             ?: throw IOException("la APK descargada está dañada").also { apk.delete() }
@@ -259,7 +302,7 @@ class Updater(private val context: Context) {
         }
     }
 
-    private fun install(version: String) {
+    private fun install(version: String, apk: File) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
@@ -354,7 +397,8 @@ class Updater(private val context: Context) {
 
     /** Después de actualizarse: limpiar la descarga y avisar. */
     fun onUpdated() {
-        apk.parentFile?.listFiles()?.forEach { it.delete() }
+        runCatching { downloads.listFiles()?.forEach { it.delete() } }
+        prefs.edit().remove("downloadId").remove("downloadVersion").remove("downloaded").apply()
         status("Actualizada a la versión $currentVersion.")
         notify(RESULT_ID, builder("Anime Organizer actualizada", "Ya tenés la versión $currentVersion.").setAutoCancel(true))
     }
