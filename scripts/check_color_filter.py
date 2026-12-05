@@ -21,7 +21,7 @@ from PIL import Image
 sys.path.insert(0, os.path.dirname(__file__))
 from quantize_model import fetch_test_images, preprocess  # noqa: E402
 
-THRESHOLDS = [0.004, 0.008, 0.012, 0.02]
+THRESHOLDS = [0.004, 0.012]  # Equilibrado y Rápido (ver SearchMode)
 THRESHOLD = 0.6
 GENERIC = ("landscape photograph", "food photograph", "street photography", "scanned document",
            "cat photograph", "family photograph", "screenshot")

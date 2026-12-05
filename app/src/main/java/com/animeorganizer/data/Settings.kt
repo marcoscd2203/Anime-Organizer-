@@ -16,21 +16,30 @@ enum class SearchMode(
     val crops: Int,
     /** Desde qué puntuación una imagen "queda cerca" y vale la pena mirar recortes/fotogramas. */
     val nearMissFloor: Float,
+    /**
+     * Proporción mínima de píxeles turquesa o rojos para pasar el filtro de color.
+     * Medido con imágenes reales: ninguna con Miku/Teto quedó por debajo de 1,9 %;
+     * con 1,2 % se descartan ~47 % de las fotos comunes, con 0,4 % ~32 %.
+     */
+    val colorMin: Float,
 ) {
     FAST(
         "Rápido",
         "Filtra por color, sin recortes y pocos fotogramas de GIF. Lo más veloz.",
         colorFilter = true, skipGrayscale = true, gifFrames = 3, crops = 0, nearMissFloor = 0.20f,
+        colorMin = 0.012f,
     ),
     BALANCED(
         "Equilibrado",
         "Filtra por color, pero incluye manga en blanco y negro. Revisa 2 recortes si una imagen queda cerca.",
         colorFilter = true, skipGrayscale = false, gifFrames = 4, crops = 2, nearMissFloor = 0.30f,
+        colorMin = 0.004f,
     ),
     THOROUGH(
         "Exhaustivo",
         "Analiza todas las imágenes con la IA y revisa 5 recortes si una queda cerca. Mucho más lento.",
         colorFilter = false, skipGrayscale = false, gifFrames = 8, crops = 5, nearMissFloor = 0.15f,
+        colorMin = 0f,
     ),
 }
 

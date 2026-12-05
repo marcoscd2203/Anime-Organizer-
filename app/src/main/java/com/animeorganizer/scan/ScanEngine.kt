@@ -212,11 +212,13 @@ class ScanEngine(
 
             if (mode.colorFilter) {
                 val colors = ImageTools.colorProfile(preview)
-                val hasColor = colors.aqua >= COLOR_MIN || colors.red >= COLOR_MIN
+                val hasColor = colors.aqua >= mode.colorMin || colors.red >= mode.colorMin
                 if (!hasColor && !(colors.grayscale && !mode.skipGrayscale)) {
                     preview.recycle()
-                    // Solo se recuerda el descarte por color (vale en cualquier modo con filtro).
-                    if (!colors.grayscale) {
+                    // Se recuerda solo el descarte que vale en todos los modos con filtro
+                    // (por debajo del umbral más permisivo, y no en blanco y negro).
+                    val lenient = colors.aqua < COLOR_MIN_ANY_MODE && colors.red < COLOR_MIN_ANY_MODE
+                    if (!colors.grayscale && lenient) {
                         memory[key] = ScanCache.Entry(
                             FloatArray(TrackedTags.all.size), ScanCache.Entry.FILTERED, false, 0L, null,
                         )
@@ -308,8 +310,8 @@ class ScanEngine(
         /** Hilos que preparan imágenes mientras la IA trabaja. */
         const val PREP_WORKERS = 2
         const val QUEUE_SIZE = 6
-        /** Proporción mínima de píxeles turquesa o rojos para pasar el filtro (0,4 %). */
-        const val COLOR_MIN = 0.004f
+        /** El umbral de color más permisivo entre los modos con filtro. */
+        val COLOR_MIN_ANY_MODE = SearchMode.entries.filter { it.colorFilter }.minOf { it.colorMin }
         /** Solo se calcula el SHA-256 (lento) de imágenes que podrían interesar. */
         const val SHA_FLOOR = 0.2f
         const val CHECKPOINT_EVERY = 200
