@@ -67,12 +67,17 @@ class Tagger private constructor(
     /** Devuelve la probabilidad de cada etiqueta de [TrackedTags.all]. */
     fun score(source: Bitmap): FloatArray = scoreAll(listOf(source)).first()
 
-    /** Analiza varias imágenes, de a [batch] por pasada del modelo. */
+    /**
+     * Analiza varias imágenes, de a [batch] por pasada del modelo.
+     * [onRaw] recibe, para cada imagen, la salida completa del modelo (todas las etiquetas de
+     * [TagVocab]): la usa el índice del buscador.
+     */
     @Synchronized
-    fun scoreAll(sources: List<Bitmap>): List<FloatArray> {
+    fun scoreAll(sources: List<Bitmap>, onRaw: ((Int, FloatArray) -> Unit)? = null): List<FloatArray> {
         val out = ArrayList<FloatArray>(sources.size)
         for (chunk in sources.chunked(batch)) {
             for (raw in infer(session, env, inputName, size, chunk, input, pixels, paint)) {
+                onRaw?.invoke(out.size, raw)
                 out += FloatArray(outputIndex.size) { i -> outputIndex[i].let { if (it >= 0) raw[it] else 0f } }
             }
         }
@@ -85,7 +90,6 @@ class Tagger private constructor(
 
     companion object {
         private const val MODEL_ASSET = "model.onnx"
-        private const val TAGS_ASSET = "selected_tags.csv"
         private const val PREFS = "engine"
         /** Nombre del tamaño de lote variable del modelo (ver scripts/quantize_model.py). */
         private const val BATCH_DIM = "batch"
@@ -109,7 +113,7 @@ class Tagger private constructor(
         ): Tagger {
             onStatus("Preparando el modelo…")
             val modelFile = ensureModelFile(context)
-            val tags = readTags(context)
+            val tags = TagVocab.get(context).names
             AnimeCharacter.entries.forEach { character ->
                 if (character.tag !in tags) throw IOException("El modelo no tiene la etiqueta ${character.tag}")
             }
@@ -336,13 +340,5 @@ class Tagger private constructor(
             if (!tmp.renameTo(file)) throw IOException("No se pudo guardar el modelo")
             return file
         }
-
-        private fun readTags(context: Context): List<String> =
-            context.assets.open(TAGS_ASSET).bufferedReader().useLines { lines ->
-                // Formato: tag_id,name,category,count
-                lines.drop(1).map { line ->
-                    line.split(',', limit = 4).getOrElse(1) { "" }.trim('"')
-                }.toList()
-            }
     }
 }

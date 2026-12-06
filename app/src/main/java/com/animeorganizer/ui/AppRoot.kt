@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Process
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -89,6 +90,7 @@ fun AppRoot(
     val context = LocalContext.current
     val exitScope = rememberCoroutineScope()
     var showTrash by rememberSaveable { mutableStateOf(false) }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
     var confirmExit by remember { mutableStateOf(false) }
     var exiting by remember { mutableStateOf(false) }
 
@@ -129,6 +131,10 @@ fun AppRoot(
         TrashScreen(onClose = { showTrash = false }, onChanged = { studio.load() })
         return
     }
+    if (showSearch) {
+        SearchScreen(onClose = { showSearch = false })
+        return
+    }
 
     LaunchedEffect(state.message) {
         state.message?.let {
@@ -166,6 +172,9 @@ fun AppRoot(
                             )
                         }
                     }
+                }
+                IconButton(onClick = { showSearch = true }) {
+                    Icon(Icons.Outlined.Search, contentDescription = "Buscar", tint = Color.White)
                 }
                 IconButton(onClick = { showTrash = true }) {
                     Icon(Icons.Outlined.Delete, contentDescription = "Papelera", tint = Color.White)
@@ -225,7 +234,7 @@ fun AppRoot(
                     Tab.SCAN -> ScanScreen(state, vm, onReview = { filter ->
                         reviewFilter = filter
                         tab = Tab.REVIEW
-                    })
+                    }, onSearch = { showSearch = true })
                     Tab.REVIEW -> ReviewScreen(
                         state, vm,
                         filter = reviewFilter,

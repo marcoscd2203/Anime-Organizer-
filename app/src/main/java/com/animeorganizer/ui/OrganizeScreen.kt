@@ -107,13 +107,13 @@ fun OrganizeScreen(state: UiState, vm: Organizer, onReview: () -> Unit) {
                 }
             }
         } else {
-            SelectionDetails(state, onMove = { vm.prepareMove()?.let { launcher.launch(it) } })
+            SelectionDetails(state, vm, onMove = { vm.prepareMove()?.let { launcher.launch(it) } })
         }
     }
 }
 
 @Composable
-private fun SelectionDetails(state: UiState, onMove: () -> Unit) {
+private fun SelectionDetails(state: UiState, vm: Organizer, onMove: () -> Unit) {
     val selected = state.selectedCandidates
     val threshold = state.settings.threshold
     val duplicates = selected.count { it.duplicate != DuplicateKind.NONE }
@@ -152,6 +152,7 @@ private fun SelectionDetails(state: UiState, onMove: () -> Unit) {
         }
 
         SectionCard("Destino", icon = Icons.Outlined.Folder, subtitle = MediaRepository.TARGET_DISPLAY) {
+            DestinationPicker(state, vm)
             Hint(
                 "Se mueve el archivo original: no se copia ni se recomprime, así que conserva resolución, " +
                     "calidad y formato. Si te arrepentís, podés deshacerlo.",

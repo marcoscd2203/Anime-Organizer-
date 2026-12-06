@@ -1,4 +1,4 @@
-# Anime Organizer 1.13
+# Anime Organizer 1.14
 
 App Android (11 o superior) que encuentra imágenes de **Hatsune Miku** y **Kasane Teto** en el
 teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Teto`.
@@ -7,9 +7,31 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 
 ## Cómo funciona
 
+### Buscador (1.14)
+- Botón de lupa arriba o tarjeta "Abrir el buscador": encuentra **cualquier personaje o
+  descripción** ("chica de pelo rosa con orejas de gato", "frieren", "genshin", "sin gafas").
+- **Preparar el buscador:** la IA analiza cada imagen una sola vez y guarda sus etiquetas; después
+  buscar es instantáneo y sin IA. Las imágenes nuevas se agregan con "Analizar N nuevas".
+- **Sin saber etiquetas:** se escribe en español o con el nombre del personaje y la consulta se
+  convierte sola en etiquetas: diccionario propio (colores, ropa, rasgos), autocompletado de
+  **Danbooru** (personajes, series y alias) y traducción con **MyMemory** para lo demás. Si el
+  modelo no conoce a un personaje, se arma su descripción con las etiquetas que más lo acompañan
+  en Danbooru (pelo, ojos, ropa) y se busca por rasgos (resultados con ≈).
+- Solo se envía por internet el texto buscado; las respuestas se guardan y la misma búsqueda
+  después funciona sin conexión. Sin internet usa el diccionario y las etiquetas del modelo.
+- Cada condición aparece como una ficha (se quita tocándola; "sin" o "-" excluye). Los resultados
+  se ordenan por coincidencia y se pueden mover a `<carpeta principal>/<carpeta>`.
+
+### Carpeta principal (1.14)
+- Configurar → "Dónde se guardan" → **Elegir carpeta**: se elige con el selector de Android
+  dónde quedan todas las imágenes organizadas (por defecto `Pictures`). Adentro se crean
+  `Miku y Teto`, `Anime Studio` y las carpetas del buscador. Android solo permite guardar imágenes
+  dentro de `Pictures` o `DCIM` de la memoria interna. Lo que ya se movió queda donde está.
+
 ### Motor de búsqueda inteligente
 - **Modelo:** WD v1.4 ConvNext v2 (SmilingWolf, Apache-2.0) en ONNX Runtime. Analiza cada imagen
-  sin conexión: ninguna imagen sale del teléfono. Internet se usa solo para las actualizaciones.
+  sin conexión: ninguna imagen sale del teléfono. Internet se usa para las actualizaciones y
+  para entender las búsquedas (solo se envía el texto buscado).
 - **Dos fuentes de evidencia:** la etiqueta del personaje (`hatsune_miku`, `kasane_teto`) y sus
   **rasgos** (pelo turquesa + coletas + auriculares, corbata, tatuaje "01"… para Miku; pelo rojo +
   tirabuzones para Teto). Los rasgos encuentran fan art, chibi y 3D donde la etiqueta falla; se
