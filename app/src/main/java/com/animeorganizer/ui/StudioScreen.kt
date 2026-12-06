@@ -15,6 +15,7 @@ import android.os.Build
 import android.text.format.DateFormat
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -90,8 +91,14 @@ fun StudioScreen(state: StudioState, studio: Studio) {
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) studio.load()
     }
+    var nextBatch by remember { mutableStateOf<IntentSenderRequest?>(null) }
     val systemLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
-        studio.onSystemResult(it.resultCode == Activity.RESULT_OK)
+        // Con muchas imágenes el permiso se pide en bloques: se abre el siguiente.
+        nextBatch = studio.onSystemResult(it.resultCode == Activity.RESULT_OK)
+    }
+    LaunchedEffect(nextBatch) {
+        nextBatch?.let { systemLauncher.launch(it) }
+        nextBatch = null
     }
     var showSources by rememberSaveable { mutableStateOf(false) }
     val tick = rememberTick()

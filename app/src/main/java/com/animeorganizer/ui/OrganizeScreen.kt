@@ -17,6 +17,12 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.Icon
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -46,11 +52,18 @@ import com.animeorganizer.data.AnimeCharacter
 import com.animeorganizer.data.Confidence
 import com.animeorganizer.data.DuplicateKind
 import com.animeorganizer.data.MediaRepository
+import com.animeorganizer.data.SystemBatches
 
 @Composable
 fun OrganizeScreen(state: UiState, vm: Organizer, onReview: () -> Unit) {
+    var nextBatch by remember { mutableStateOf<IntentSenderRequest?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
-        vm.onWriteResult(it.resultCode == Activity.RESULT_OK)
+        // Con muchas imágenes el permiso se pide en bloques: se abre el siguiente.
+        nextBatch = vm.onWriteResult(it.resultCode == Activity.RESULT_OK)
+    }
+    LaunchedEffect(nextBatch) {
+        nextBatch?.let { launcher.launch(it) }
+        nextBatch = null
     }
     val selected = state.selectedCandidates
 
@@ -156,6 +169,13 @@ private fun SelectionDetails(state: UiState, onMove: () -> Unit) {
             Text("Mover ${selected.size.grouped()} imágenes", style = MaterialTheme.typography.titleMedium)
         }
         if (state.moving) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Hint("Android te va a pedir confirmación antes de mover.")
+        Hint(
+            if (selected.size > SystemBatches.SIZE) {
+                "Android te va a pedir confirmación antes de mover, de a ${SystemBatches.SIZE} imágenes: " +
+                    "aceptá cada aviso y se mueven todas juntas al final."
+            } else {
+                "Android te va a pedir confirmación antes de mover."
+            },
+        )
     }
 }

@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ButtonDefaults
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.runtime.LaunchedEffect
+import androidx.activity.result.IntentSenderRequest
 import android.app.Activity
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
@@ -131,8 +133,14 @@ fun ReviewScreen(
     }
     val tick = rememberTick()
     var viewerStart by rememberSaveable { mutableStateOf<Int?>(null) }
+    var nextBatch by remember { mutableStateOf<IntentSenderRequest?>(null) }
     val trashLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
-        vm.onWriteResult(it.resultCode == Activity.RESULT_OK)
+        // Con muchas imágenes el permiso se pide en bloques: se abre el siguiente.
+        nextBatch = vm.onWriteResult(it.resultCode == Activity.RESULT_OK)
+    }
+    LaunchedEffect(nextBatch) {
+        nextBatch?.let { trashLauncher.launch(it) }
+        nextBatch = null
     }
     val selectedCount = state.selectedCandidates.size
 

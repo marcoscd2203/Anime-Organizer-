@@ -20,6 +20,7 @@ import com.animeorganizer.ui.grouped
 import com.animeorganizer.data.ScanProgress
 import com.animeorganizer.data.ScanSummary
 import com.animeorganizer.data.SettingsStore
+import com.animeorganizer.data.SystemBatches
 import com.animeorganizer.ml.Tagger
 import com.animeorganizer.scan.CandidateBuilder
 import com.animeorganizer.scan.ScanEngine
@@ -123,7 +124,8 @@ class Organizer(private val app: Application) {
 
     private enum class WriteAction { MOVE, UNDO, TRASH }
     private var pendingAction: WriteAction? = null
-    private var pendingMove: List<Candidate> = emptyList()
+    private var batches: SystemBatches<Candidate>? = null
+    private var undoBatches: SystemBatches<MovedImage>? = null
     private var lastMoved: List<MovedImage> = emptyList()
 
     init {
@@ -431,13 +433,7 @@ class Organizer(private val app: Application) {
             showMessage("No hay imágenes marcadas.")
             return null
         }
-        if (items.size > MAX_MOVE_BATCH) {
-            showMessage("Marcá hasta $MAX_MOVE_BATCH imágenes por vez.")
-            return null
-        }
-        pendingAction = WriteAction.MOVE
-        pendingMove = items
-        return writeRequest(items.map { it.uri })
+        return startBatches(WriteAction.MOVE, items)
     }
 
     /** Envía las marcadas a la papelera de Android (recuperables unos 30 días). */
@@ -447,34 +443,49 @@ class Organizer(private val app: Application) {
             showMessage("No hay imágenes marcadas.")
             return null
         }
-        pendingAction = WriteAction.TRASH
-        pendingMove = items
-        val request = MediaRepository.trashRequest(app, items.map { it.uri })
-        return IntentSenderRequest.Builder(request.intentSender).build()
+        return startBatches(WriteAction.TRASH, items)
     }
 
     fun prepareUndo(): IntentSenderRequest? {
         if (lastMoved.isEmpty()) return null
         pendingAction = WriteAction.UNDO
-        return writeRequest(lastMoved.map { it.uri })
+        undoBatches = SystemBatches(lastMoved) { it.uri }
+        return requestFor(WriteAction.UNDO, undoBatches!!)
     }
 
-    private fun writeRequest(uris: List<Uri>): IntentSenderRequest {
-        val request = MediaStore.createWriteRequest(app.contentResolver, uris)
+    private fun startBatches(action: WriteAction, items: List<Candidate>): IntentSenderRequest {
+        pendingAction = action
+        val b = SystemBatches(items) { it.uri }
+        batches = b
+        if (b.total > 1) showMessage("Android va a pedir confirmación ${b.total} veces (de a ${SystemBatches.SIZE}).")
+        return requestFor(action, b)
+    }
+
+    private fun requestFor(action: WriteAction, b: SystemBatches<*>): IntentSenderRequest {
+        val uris = b.current()!!
+        val request = if (action == WriteAction.TRASH) MediaRepository.trashRequest(app, uris)
+        else MediaStore.createWriteRequest(app.contentResolver, uris)
         return IntentSenderRequest.Builder(request.intentSender).build()
     }
 
-    fun onWriteResult(granted: Boolean) {
-        val action = pendingAction
+    /** Devuelve el siguiente diálogo del sistema si quedan bloques por confirmar. */
+    fun onWriteResult(granted: Boolean): IntentSenderRequest? {
+        val action = pendingAction ?: return null
+        val b: SystemBatches<*> = (if (action == WriteAction.UNDO) undoBatches else batches) ?: return null
+        if (b.onResult(granted)) return requestFor(action, b)
         pendingAction = null
-        if (!granted || action == null) return showMessage("Operación cancelada.")
+        batches = null
+        undoBatches = null
+        if (b.granted.isEmpty()) {
+            showMessage("Operación cancelada.")
+            return null
+        }
         when (action) {
-            WriteAction.MOVE -> performMove()
-            WriteAction.UNDO -> performUndo()
+            WriteAction.MOVE -> performMove(b.granted.filterIsInstance<Candidate>())
+            WriteAction.UNDO -> performUndo(b.granted.filterIsInstance<MovedImage>())
             WriteAction.TRASH -> {
-                // El sistema ya las envió a la papelera al aceptar.
-                val uris = pendingMove.map { it.uri }.toSet()
-                pendingMove = emptyList()
+                // El sistema ya las envió a la papelera al aceptar cada bloque.
+                val uris = b.granted.filterIsInstance<Candidate>().map { it.uri }.toSet()
                 synchronized(lock) { results.removeAll { it.image.uri in uris } }
                 _state.update {
                     it.copy(
@@ -485,11 +496,10 @@ class Organizer(private val app: Application) {
                 }
             }
         }
+        return null
     }
 
-    private fun performMove() {
-        val items = pendingMove
-        pendingMove = emptyList()
+    private fun performMove(items: List<Candidate>) {
         _state.update { it.copy(moving = true, moveReport = null, canUndo = false) }
         scope.launch {
             val moved = ArrayList<MovedImage>()
@@ -520,8 +530,7 @@ class Organizer(private val app: Application) {
         }
     }
 
-    private fun performUndo() {
-        val items = lastMoved
+    private fun performUndo(items: List<MovedImage>) {
         lastMoved = emptyList()
         _state.update { it.copy(moving = true, canUndo = false) }
         scope.launch {
@@ -543,7 +552,6 @@ class Organizer(private val app: Application) {
     fun consumeMessage() = _state.update { it.copy(message = null) }
 
     private companion object {
-        const val MAX_MOVE_BATCH = 1000
         /** Reintentos automáticos seguidos tras cierres inesperados. */
         const val MAX_AUTO_RESUMES = 3
     }
