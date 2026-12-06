@@ -207,7 +207,7 @@ fun SearchScreen(onClose: () -> Unit) {
                         label = { Text("Nombre de la carpeta") },
                         singleLine = true,
                     )
-                    Hint("Se crea en Pictures/Anime Organizer/${search.cleanFolder(folder).ifEmpty { "…" }}")
+                    Hint("Se crea en ${MediaRepository.BASE_DISPLAY}/${search.cleanFolder(folder).ifEmpty { "…" }}")
                 }
             },
             confirmButton = {

@@ -112,7 +112,7 @@ class Organizer(private val app: Application) {
     private val store = SettingsStore(app)
     private val cache = ScanCache(app)
     private val backup = com.animeorganizer.data.MemoryBackup(app)
-    private val _state = MutableStateFlow(UiState(settings = store.load()))
+    private val _state = MutableStateFlow(UiState(settings = store.load().also { MediaRepository.base = it.baseFolder }))
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var tagger: Tagger? = null
@@ -502,8 +502,10 @@ class Organizer(private val app: Application) {
         _state.update { it.copy(settings = transform(it.settings)) }
         val after = _state.value.settings
         store.save(after)
+        MediaRepository.base = after.baseFolder
         val affectsResults = before.threshold != after.threshold || before.enabled != after.enabled ||
-            before.useTraits != after.useTraits || before.showDoubtful != after.showDoubtful
+            before.useTraits != after.useTraits || before.showDoubtful != after.showDoubtful ||
+            before.baseFolder != after.baseFolder
         if (affectsResults && !_state.value.scanning) rebuild()
         if (before.batchSize != after.batchSize) {
             guard.batchCap = 0 // El usuario eligió otra cantidad: se vuelve a intentar.

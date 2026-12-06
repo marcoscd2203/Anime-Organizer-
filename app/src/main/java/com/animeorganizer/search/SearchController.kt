@@ -234,10 +234,10 @@ class SearchController(private val app: Application, private val organizer: Orga
     fun cleanFolder(name: String): String =
         name.replace(Regex("[\\\\/:*?\"<>|]"), " ").replace(Regex("\\s+"), " ").trim().take(60)
 
-    /** Mueve a `Pictures/Anime Organizer/<carpeta>/` las imágenes ya autorizadas por Android. */
+    /** Mueve a `<carpeta principal>/<carpeta>/` las imágenes ya autorizadas por Android. */
     fun move(images: List<MediaImage>, folder: String) {
         val name = cleanFolder(folder).ifEmpty { "Búsqueda" }
-        val path = "$BASE_PATH$name/"
+        val path = MediaRepository.base + "$name/"
         _state.update { it.copy(moving = true) }
         scope.launch {
             val moved = withContext(Dispatchers.IO) {
@@ -247,7 +247,7 @@ class SearchController(private val app: Application, private val organizer: Orga
             _state.update {
                 it.copy(
                     moving = false,
-                    message = "$moved imágenes movidas a Pictures/Anime Organizer/$name" +
+                    message = "$moved imágenes movidas a ${MediaRepository.BASE_DISPLAY}/$name" +
                         if (failed > 0) " ($failed no se pudieron mover)." else ".",
                 )
             }
@@ -259,7 +259,6 @@ class SearchController(private val app: Application, private val organizer: Orga
         _state.value.results.orEmpty().map { it.image }.filter { it.uri in uris }
 
     private companion object {
-        const val BASE_PATH = "Pictures/Anime Organizer/"
         const val MIN_TERM = 0.2f
         const val MIN_SCORE = 0.35f
         const val TRAITS_FACTOR = 0.6f

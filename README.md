@@ -20,7 +20,13 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 - Solo se envía por internet el texto buscado; las respuestas se guardan y la misma búsqueda
   después funciona sin conexión. Sin internet usa el diccionario y las etiquetas del modelo.
 - Cada condición aparece como una ficha (se quita tocándola; "sin" o "-" excluye). Los resultados
-  se ordenan por coincidencia y se pueden mover a `Pictures/Anime Organizer/<carpeta>`.
+  se ordenan por coincidencia y se pueden mover a `<carpeta principal>/<carpeta>`.
+
+### Carpeta principal (1.14)
+- Configurar → "Dónde se guardan" → **Elegir carpeta**: se elige con el selector de Android
+  dónde quedan todas las imágenes organizadas (por defecto `Pictures`). Adentro se crean
+  `Miku y Teto`, `Anime Studio` y las carpetas del buscador. Android solo permite guardar imágenes
+  dentro de `Pictures` o `DCIM` de la memoria interna. Lo que ya se movió queda donde está.
 
 ### Motor de búsqueda inteligente
 - **Modelo:** WD v1.4 ConvNext v2 (SmilingWolf, Apache-2.0) en ONNX Runtime. Analiza cada imagen

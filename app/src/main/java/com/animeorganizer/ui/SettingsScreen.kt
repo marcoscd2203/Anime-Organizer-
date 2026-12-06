@@ -11,6 +11,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.runtime.remember
@@ -136,6 +137,10 @@ fun SettingsScreen(state: UiState, vm: Organizer) {
                         (if (state.engineThreads > 0) " Usa ${state.engineThreads} núcleos (${com.animeorganizer.ml.Cpu.describe()}) y analiza a ${state.engineSize} px." else ""),
                 )
             }
+        }
+
+        SectionCard("Dónde se guardan", icon = Icons.Outlined.FolderOpen) {
+            DestinationPicker(state, vm)
         }
 
         SectionCard("Memoria de escaneo", icon = Icons.Outlined.Memory) {
