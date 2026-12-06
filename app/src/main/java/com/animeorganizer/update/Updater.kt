@@ -49,6 +49,8 @@ data class UpdateState(
     val downloading: Boolean = false,
     /** Versión ya descargada y verificada, lista para abrir el instalador. */
     val ready: String? = null,
+    /** Versión publicada más nueva que la instalada (para el indicador de la interfaz). */
+    val available: String? = null,
 )
 
 /**
@@ -64,6 +66,11 @@ data class UpdateState(
  */
 class Updater(private val context: Context) {
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
+
+    // Antes que el estado: se usa para saber si la versión anunciada ya está instalada.
+    val currentVersion: String =
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+
     private val _state = MutableStateFlow(
         UpdateState(
             auto = prefs.getBoolean("auto", true),
@@ -71,6 +78,7 @@ class Updater(private val context: Context) {
             status = prefs.getString("status", null) ?: "",
             lastCheck = prefs.getLong("lastCheck", 0),
             ready = prefs.getString("verified", null),
+            available = prefs.getString("available", null)?.takeIf { compareVersions(it, currentVersion) > 0 },
         ),
     )
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -82,9 +90,6 @@ class Updater(private val context: Context) {
 
     private val downloadManager get() = context.getSystemService(android.app.DownloadManager::class.java)
 
-    val currentVersion: String =
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
-
     /** Programa la revisión periódica (o la cancela si se desactivó). */
     fun schedule() {
         val wm = WorkManager.getInstance(context)
@@ -92,7 +97,7 @@ class Updater(private val context: Context) {
             wm.cancelUniqueWork(PERIODIC)
             return
         }
-        val request = PeriodicWorkRequestBuilder<UpdateWorker>(12, TimeUnit.HOURS)
+        val request = PeriodicWorkRequestBuilder<UpdateWorker>(CHECK_MINUTES, TimeUnit.MINUTES)
             .setConstraints(constraints())
             .build()
         wm.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)
@@ -107,8 +112,10 @@ class Updater(private val context: Context) {
         WorkManager.getInstance(context).enqueueUniqueWork(ONCE, ExistingWorkPolicy.KEEP, request)
     }
 
+    // La consulta a GitHub es chica: se hace con cualquier conexión para que el indicador de versión
+    // nueva esté al día. La descarga grande sigue respetando "Solo con Wi-Fi".
     private fun constraints() = Constraints.Builder()
-        .setRequiredNetworkType(if (_state.value.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+        .setRequiredNetworkType(NetworkType.CONNECTED)
         .setRequiresStorageNotLow(true)
         .build()
 
@@ -127,6 +134,12 @@ class Updater(private val context: Context) {
     /** Android exige permitir "instalar apps desconocidas" para que la app se actualice. */
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
+    /** Recuerda la versión nueva publicada (o que no hay ninguna) para el indicador. */
+    private fun available(version: String?) {
+        prefs.edit().putString("available", version).apply()
+        _state.update { it.copy(available = version) }
+    }
+
     private fun status(text: String) {
         prefs.edit().putString("status", text).apply()
         _state.update { it.copy(status = text) }
@@ -141,6 +154,7 @@ class Updater(private val context: Context) {
             val now = System.currentTimeMillis()
             prefs.edit().putLong("lastCheck", now).apply()
             _state.update { it.copy(lastCheck = now) }
+            available(release?.version?.takeIf { compareVersions(it, currentVersion) > 0 })
             if (release == null) {
                 status("Todavía no hay versiones publicadas con la firma fija.")
                 return@withContext true
@@ -151,7 +165,7 @@ class Updater(private val context: Context) {
             }
             if (!manual && _state.value.wifiOnly && isMetered()) {
                 status("Versión ${release.version} disponible: se descarga cuando haya Wi-Fi.")
-                return@withContext false
+                return@withContext true // Se vuelve a mirar en la próxima revisión.
             }
             if (manual) {
                 prefs.edit().remove("cancelledVersion").apply()
@@ -182,7 +196,14 @@ class Updater(private val context: Context) {
                 notifyPermission(release.version)
                 return@withContext true
             }
+            // Con revisiones cada 30 minutos, el aviso automático de instalar sale una sola vez por versión:
+            // después queda el indicador y el botón "Instalar" de Ajustes.
+            if (!manual && prefs.getString("announced", null) == release.version) {
+                status("Versión ${release.version} lista: tocá \"Instalar\" y confirmá en la pantalla de Android.")
+                return@withContext true
+            }
             install(release.version, apk)
+            prefs.edit().putString("announced", release.version).apply()
             true
         } catch (e: Exception) {
             status("No se pudo actualizar: ${e.message ?: e.javaClass.simpleName}")
@@ -469,6 +490,8 @@ class Updater(private val context: Context) {
     companion object {
         private const val API_LATEST = "https://api.github.com/repos/marcoscd2203/Anime-Organizer-/releases/latest"
         private const val PERIODIC = "update-check"
+        /** Cada cuánto busca versión nueva (WorkManager admite desde 15 minutos). */
+        private const val CHECK_MINUTES = 30L
         private const val ONCE = "update-check-now"
         private const val CHANNEL = "updates"
         const val PROGRESS_ID = 20

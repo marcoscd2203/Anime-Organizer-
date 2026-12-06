@@ -329,6 +329,7 @@ private fun CandidateCard(
                     DuplicateKind.SIMILAR -> Pill("Casi igual", MaterialTheme.colorScheme.tertiaryContainer)
                     DuplicateKind.NONE -> Unit
                 }
+                variantNames(c).forEach { Pill(it, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer) }
                 if (c.image.isGif) Pill("GIF", MaterialTheme.colorScheme.surfaceContainerHigh)
             }
         }

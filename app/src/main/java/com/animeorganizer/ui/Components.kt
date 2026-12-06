@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.animeorganizer.data.AnimeCharacter
+import com.animeorganizer.data.Candidate
 import com.animeorganizer.data.Confidence
 import com.animeorganizer.data.Evidence
 import com.animeorganizer.ui.theme.BrandGradient
@@ -255,6 +256,10 @@ fun confidenceColor(confidence: Confidence): Color = when (confidence) {
     Confidence.LIKELY -> MaterialTheme.colorScheme.secondary
     Confidence.DOUBTFUL -> MaterialTheme.colorScheme.tertiary
 }
+
+/** Versiones de personaje reconocidas en la imagen (Snow Miku, Sakura Miku…). */
+fun variantNames(c: Candidate): List<String> =
+    AnimeCharacter.entries.mapNotNull { c.evidence(it).variant?.name }
 
 @Composable
 fun Pill(text: String, container: Color, content: Color = MaterialTheme.colorScheme.onSurface) {

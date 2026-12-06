@@ -85,6 +85,9 @@ fun SettingsScreen(state: UiState, vm: Organizer) {
                     Column(Modifier.weight(1f)) {
                         Text(c.displayName)
                         Hint("Rasgos: ${c.traits.description}")
+                        if (c.variants.isNotEmpty()) {
+                            Hint("También reconoce: " + c.variants.joinToString(", ") { it.name })
+                        }
                     }
                     Switch(
                         checked = c in s.enabled,
@@ -210,7 +213,7 @@ private fun UpdatesCard() {
     SectionCard("Actualizaciones", icon = Icons.Outlined.SystemUpdate, subtitle = "Versión instalada: ${updater.currentVersion}") {
         SwitchRow(
             title = "Actualizar sola",
-            description = "Busca versiones nuevas en GitHub cada 12 horas, las descarga y las instala. " +
+            description = "Busca versiones nuevas en GitHub cada 30 minutos, las descarga y las instala. " +
                 "Nunca durante una búsqueda.",
             checked = u.auto,
             onChange = updater::setAuto,
@@ -232,6 +235,14 @@ private fun UpdatesCard() {
                             .setData(android.net.Uri.parse("package:${context.packageName}")),
                     )
                 }) { Text("Permitir") }
+            }
+        }
+        // Indicador: hay una versión nueva publicada y todavía no está lista para instalar.
+        u.available?.takeIf { it != u.ready }?.let { version ->
+            Banner(Icons.Outlined.SystemUpdate, "Versión $version disponible (tenés la ${updater.currentVersion}).") {
+                if (!u.busy && !u.downloading) {
+                    TextButton(onClick = updater::checkNow) { Text("Descargar") }
+                }
             }
         }
         if (u.status.isNotBlank()) Text(u.status, style = MaterialTheme.typography.bodyMedium)

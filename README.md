@@ -1,4 +1,4 @@
-# Anime Organizer 1.12
+# Anime Organizer 1.13
 
 App Android (11 o superior) que encuentra imágenes de **Hatsune Miku** y **Kasane Teto** en el
 teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Teto`.
@@ -14,6 +14,12 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
   **rasgos** (pelo turquesa + coletas + auriculares, corbata, tatuaje "01"… para Miku; pelo rojo +
   tirabuzones para Teto). Los rasgos encuentran fan art, chibi y 3D donde la etiqueta falla; se
   marcan con ≈ y nunca cuentan como "seguras".
+- **Versiones de Miku (1.13):** el modelo tiene etiquetas propias para Snow Miku, Sakura Miku,
+  Miku Append, Magical Mirai, Racing Miku y Chibi Miku. En esas imágenes la etiqueta
+  `hatsune_miku` a veces sale baja; ahora la de la versión cuenta igual que la principal (también
+  para "Seguras"), y la versión aparece en la tarjeta de Revisar y en el visor. Al actualizar, la
+  memoria de escaneo vuelve a analizar solo las imágenes que ya tenían algún indicio (etiqueta del
+  personaje, color de pelo o peinado de al menos 20 %), no toda la galería.
 - **Niveles de confianza:** Seguras, Probables y Dudosas (cerca del umbral, se muestran sin marcar).
 - **GIF animados:** varios fotogramas repartidos (hasta 3, 4 u 8 según el modo); se detiene en
   cuanto encuentra al personaje o si el primer fotograma no tiene indicios.
@@ -68,12 +74,14 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 - **Guardado cada 200 imágenes:** si el proceso se corta, el siguiente escaneo sigue desde ahí.
 
 ### Actualizaciones automáticas
-- Cada 12 horas (y con "Buscar ahora" en Ajustes) consulta la última versión principal en GitHub
+- Cada 30 minutos (y con "Buscar ahora" en Ajustes) consulta la última versión principal en GitHub
   Releases, la descarga (por defecto solo con Wi-Fi), comprueba que esté firmada con la misma clave
   que la instalada y la instala. Nunca durante una búsqueda.
 - La descarga (~230 MB) la hace el administrador de descargas de Android: muestra el progreso en la
   notificación, sigue aunque se cierre la app y retoma si se corta la conexión. Antes la hacía una
   tarea en segundo plano que Android corta a los ~10 minutos, y por eso nunca terminaba.
+- Cuando hay una versión nueva publicada, la app lo indica (1.13): ícono de actualización arriba,
+  punto en la pestaña Ajustes y un aviso en Actualizaciones con el botón "Descargar".
 - En Ajustes → Actualizaciones, "Cancelar descarga" la detiene y borra lo bajado. La actualización
   automática no vuelve a bajar esa versión: solo con "Buscar ahora" o cuando salga una más nueva.
 - Android pide permitir "instalar apps desconocidas" la primera vez. La instalación es la normal de

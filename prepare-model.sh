@@ -33,7 +33,8 @@ fi
 
 # Informe (no bloquea): rasgos que usa la detección inteligente.
 for t in aqua_hair twintails very_long_hair headset necktie aqua_necktie detached_sleeves aqua_eyes \
-         number_tattoo shoulder_tattoo red_hair twin_drills drill_hair red_eyes ahoge medium_hair; do
+         number_tattoo shoulder_tattoo red_hair twin_drills drill_hair red_eyes ahoge medium_hair \
+         yuki_miku sakura_miku "hatsune_miku_(append)" magical_mirai_miku racing_miku chibi_miku; do
   if grep -q ",$t," "$dest/selected_tags.csv"; then echo "rasgo OK: $t"; else echo "rasgo AUSENTE: $t"; fi
 done
 ls -lh "$dest"
