@@ -298,6 +298,7 @@ fun StudioScreen(state: StudioState, studio: Studio) {
                         else "${state.selected.size.grouped()} marcadas · ${Formatter.formatShortFileSize(context, state.selectedBytes)}",
                         style = MaterialTheme.typography.labelLarge,
                     )
+                    MediaAccessBanner(rememberCanManageMedia())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { studio.prepareMove()?.let { systemLauncher.launch(it) } },

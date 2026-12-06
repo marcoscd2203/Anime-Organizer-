@@ -457,7 +457,7 @@ class Organizer(private val app: Application) {
         pendingAction = action
         val b = SystemBatches(items) { it.uri }
         batches = b
-        if (b.total > 1) showMessage("Android va a pedir confirmación ${b.total} veces (de a ${SystemBatches.SIZE}).")
+        if (b.total > 1 && !MediaRepository.canManageMedia(app)) showMessage("Android va a pedir confirmación ${b.total} veces (de a ${SystemBatches.SIZE}).")
         return requestFor(action, b)
     }
 
