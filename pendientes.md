@@ -1,0 +1,40 @@
+# Respaldo del chat y pendientes — 2026-12-06
+
+## Hecho en esta sesión
+| Versión | Cambio | Estado |
+|---|---|---|
+| 1.9 | Modelo INT8 parcial (variante e2) verificado en ARM | Publicada (PR #1) |
+| 1.10 | Mover todas las imágenes marcadas juntas, sin el límite de 1000. Los permisos de Android se piden en bloques de 400 encadenados (`data/SystemBatches.kt`) | Publicada (PR #2) |
+| 1.11 | Mover sin tocar "Permitir" en cada bloque, con el permiso "Gestión de contenido multimedia" (`MANAGE_MEDIA`, Android 12+). El aviso para activarlo está en `ui/MediaAccess.kt` | Publicada (PR #3) |
+| 1.12 | Botón **Salir**, **Papelera** con acceso directo e **instalador normal** de Android para las actualizaciones | Publicada (PR #4) |
+
+### Detalle de la 1.12
+- **Salir** (ícono de apagado en el encabezado, `ui/AppRoot.kt`):
+  - Pide confirmación antes de cerrar.
+  - Si hay una búsqueda, la cancela y espera a que se guarde la memoria (`Organizer.shutdown()`, máximo 8 s).
+  - Detiene `ScanService`, hace `finishAndRemoveTask` y termina el proceso.
+  - No deja salir mientras se están moviendo imágenes.
+- **Papelera** (`ui/TrashScreen.kt`):
+  - Se abre con el ícono de tacho en el encabezado o con el acceso directo del ícono de la app (`res/xml/shortcuts.xml`, acción `com.animeorganizer.OPEN_TRASH`).
+  - Lista lo que está en la papelera con los días que le quedan.
+  - Permite **Restaurar** o **Eliminar para siempre**; eliminar pide confirmación.
+  - Las consultas están en `MediaRepository.queryTrashed` / `trashActionRequest`.
+- **Actualizaciones** (`update/Updater.kt`):
+  - Ya no se usa la instalación por sesión de `PackageInstaller`, que daba error; se borró `InstallReceiver`.
+  - La APK verificada (misma firma, versión más nueva) se abre con `ACTION_VIEW` + `FileProvider` (`${applicationId}.updates`, `res/xml/update_paths.xml`).
+  - El instalador se abre solo si la app está a la vista; si no, queda la notificación "Tocá para instalar".
+  - En Ajustes aparece el botón **Instalar versión X**.
+
+## Pendientes
+- [ ] **Probar la 1.12 en el teléfono.** Nada se probó en un dispositivo real; solo compiló en CI.
+- [ ] **Pasar de 1.11 a 1.12.** Todavía usa el instalador viejo y puede fallar. Si falla, instalar la APK a mano desde la Release v1.12; desde ahí, las siguientes usan el instalador normal.
+- [ ] **Confirmar que el actualizador funciona** cuando salga la 1.13: debe aparecer la pantalla "¿Querés actualizar esta app?".
+- [ ] **Revisar la Papelera.** Comprobar si muestra imágenes que mandaron a la papelera otras apps; depende de lo que MediaStore deje leer.
+- [ ] **Revisar la memoria de escaneo al salir.** Probar **Salir** en medio de una búsqueda y comprobar que al volver no se pierde lo analizado ni aparece un aviso de cierre inesperado.
+- [ ] **Android 11.** Sigue pidiendo "Permitir" por cada bloque de 400, porque `MANAGE_MEDIA` existe recién desde Android 12.
+- [ ] **`AGENTS.md`** está sin versionar en la carpeta local. Decidir si se sube o se borra.
+
+## Cómo se trabaja (recordatorio)
+- Las ramas van con un PR; el CI corre con `gh workflow run build.yml --ref <rama>`.
+- Al unir a `main` se publica una Release que el actualizador instala.
+- Cada versión sube `versionName`/`versionCode` en `app/build.gradle.kts` y el título del `README.md`.
