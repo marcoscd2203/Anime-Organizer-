@@ -28,7 +28,7 @@ else
   # Mismas versiones que usa la app (ONNX Runtime 1.20).
   python3 -m pip install --quiet "onnxruntime==1.20.1" "onnx==1.17.0" pillow numpy
   python3 scripts/quantize_model.py "$cache/model_fp32.onnx" "$cache/selected_tags.csv" \
-    "$dest/model.onnx" "$cache/test-images"
+    "$dest/model.onnx" "$cache/test-images" "$cache/generic-images"
 fi
 
 # Informe (no bloquea): rasgos que usa la detección inteligente.

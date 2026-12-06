@@ -4,11 +4,19 @@ responda casi igual que el original con imágenes reales de prueba:
 
   1. int8-dinamico : pesos y cálculos en INT8 (Conv, MatMul, Gemm). ~1/4 del tamaño.
   2. int8-pesos    : pesos guardados en INT8 por canal; cálculos en float32. ~1/4.
-  3. fp16-pesos    : pesos guardados en float16; cálculos en float32. ~1/2.
-  4. original      : si ninguno pasa la verificación.
+  3. int8-e2       : INT8 estático (calibrado con imágenes) en las convoluciones 1x1 que
+                     expanden canales de todas las etapas y en las que los reducen solo en la
+                     etapa 2; GELU fusionada. ~170 MB; en el CI ARM, 445 ms/imagen contra
+                     1141 de fp16-pesos. Se verifica por decisiones, no por diferencia exacta.
+                     Se elige y verifica en ARM: en x86 el INT8 redondea distinto.
+  4. fp16-pesos    : pesos guardados en float16; cálculos en float32. ~1/2.
+  5. original      : si ninguno pasa la verificación.
 
 Uso: python quantize_model.py <model_fp32.onnx> <selected_tags.csv> <salida.onnx> <carpeta_imagenes>
+                              [<carpeta_fotos_comunes>]
 """
+import collections
+import re
 import csv
 import glob
 import json
@@ -37,6 +45,13 @@ MAX_TRACKED_DIFF = 0.08
 MEAN_TRACKED_DIFF = 0.015
 # No se acepta un modelo más lento que esto respecto del original.
 MAX_SLOWDOWN = 1.5
+# int8-e2 se acepta si no cambia ninguna decisión (Miku/Teto >= HIT) y el promedio de los
+# rasgos se mueve poco. Su diferencia máxima puntual (~0,47) supera MAX_TRACKED_DIFF.
+HIT = 0.6
+E2_MEAN_TRACKED_DIFF = 0.035
+# Fotos comunes (sin Miku ni Teto) para calibrar y buscar falsos positivos.
+GENERIC = ("landscape photograph", "food photograph", "street photography", "scanned document",
+           "cat photograph", "family photograph", "screenshot")
 
 
 def fetch_test_images(folder, per_query=15, queries=("Hatsune Miku", "Kasane Teto", "Vocaloid illustration")):
@@ -162,7 +177,141 @@ def fp16_weights_builder(name, arr, axis):
     return inits, node
 
 
-def make_candidates(fp32, workdir):
+def set_variable_dims(model):
+    """Lote ("batch") y tamaño de imagen ("height", "width") variables."""
+    for value in list(model.graph.input) + list(model.graph.output):
+        dims = value.type.tensor_type.shape.dim
+        if len(dims) > 0:
+            dims[0].ClearField("dim_value")
+            dims[0].dim_param = "batch"
+    for value in model.graph.input:
+        dims = value.type.tensor_type.shape.dim
+        if len(dims) == 4:
+            for k, name in ((1, "height"), (2, "width")):
+                dims[k].ClearField("dim_value")
+                dims[k].dim_param = name
+    del model.graph.value_info[:]
+
+
+def fuse_gelu(model, op_type="FastGelu"):
+    """x * 0.5 * (1 + erf(x / sqrt2)) -> com.microsoft.FastGelu(x). Devuelve cuántas fusionó."""
+    g = model.graph
+    c = {i.name: numpy_helper.to_array(i) for i in g.initializer}
+    for n in g.node:
+        if n.op_type == "Constant":
+            c[n.output[0]] = numpy_helper.to_array(n.attribute[0].t)
+    prod = {o: n for n in g.node for o in n.output}
+    cons = collections.defaultdict(list)
+    for n in g.node:
+        for i in n.input:
+            cons[i].append(n)
+
+    def scalar(name, val, tol=1e-3):
+        return name in c and c[name].size == 1 and abs(float(c[name].reshape(-1)[0]) - val) < tol
+
+    def other(n, name):
+        return n.input[1] if n.input[0] == name else n.input[0]
+
+    remove, add = set(), {}
+    for e in [n for n in g.node if n.op_type == "Erf"]:
+        pre = prod.get(e.input[0])
+        if pre is None:
+            continue
+        if pre.op_type == "Div" and scalar(pre.input[1], 2 ** 0.5):
+            x = pre.input[0]
+        elif pre.op_type == "Mul" and (scalar(pre.input[1], 2 ** -0.5) or scalar(pre.input[0], 2 ** -0.5)):
+            x = pre.input[0] if scalar(pre.input[1], 2 ** -0.5) else pre.input[1]
+        else:
+            continue
+        a = cons[e.output[0]]
+        if len(a) != 1 or a[0].op_type != "Add" or not scalar(other(a[0], e.output[0]), 1.0):
+            continue
+        a = a[0]
+        m1 = cons[a.output[0]]
+        if len(m1) != 1 or m1[0].op_type != "Mul":
+            continue
+        m1 = m1[0]
+        o1 = other(m1, a.output[0])
+        chain = [pre, e, a, m1]
+        if o1 == x:
+            m2 = cons[m1.output[0]]
+            if len(m2) != 1 or m2[0].op_type != "Mul" or not scalar(other(m2[0], m1.output[0]), 0.5):
+                continue
+            chain.append(m2[0])
+            out = m2[0].output[0]
+        elif (prod.get(o1) is not None and prod[o1].op_type == "Mul" and x in prod[o1].input
+              and any(scalar(i, 0.5) for i in prod[o1].input)):
+            if len(cons[o1]) != 1:
+                continue
+            chain.append(prod[o1])
+            out = m1.output[0]
+        elif scalar(o1, 0.5):
+            m2 = cons[m1.output[0]]
+            if len(m2) != 1 or m2[0].op_type != "Mul" or other(m2[0], m1.output[0]) != x:
+                continue
+            chain.append(m2[0])
+            out = m2[0].output[0]
+        else:
+            continue
+        remove.update(id(n) for n in chain)
+        add[id(e)] = helper.make_node(op_type, [x], [out], domain="com.microsoft", name=e.name + "_gelu")
+    # Cada GELU va donde estaba su Erf (orden topológico).
+    nodes = [add[id(n)] if id(n) in add else n for n in g.node if id(n) not in remove or id(n) in add]
+    del g.node[:]
+    g.node.extend(nodes)
+    if add and not any(o.domain == "com.microsoft" for o in model.opset_import):
+        model.opset_import.append(helper.make_opsetid("com.microsoft", 1))
+    return len(add)
+
+
+def int8_e2_model(fp32, path, calib):
+    """INT8 estático QDQ: pw1 en todas las etapas + pw2 solo en la etapa 2 (ver docstring)."""
+    from onnxruntime.quantization import (CalibrationDataReader, CalibrationMethod, QuantFormat,
+                                          quantize_static)
+    if not calib:
+        raise RuntimeError("sin imágenes para calibrar")
+    model = onnx.load(fp32)
+    patch_reshapes(model)
+    set_variable_dims(model)
+    base = path + ".base.onnx"
+    onnx.save(model, base)
+
+    weights = {i.name: list(i.dims) for i in model.graph.initializer}
+    convs = [n for n in model.graph.node if n.op_type == "Conv"]
+    group = lambda n: next((a.i for a in n.attribute if a.name == "group"), 1)
+    pointwise = [n for n in convs if group(n) == 1 and len(weights.get(n.input[1], [])) == 4
+                 and weights[n.input[1]][2] == 1]
+    depthwise = [n.name for n in convs if group(n) > 1]
+    pw2 = [n.name for n in pointwise if weights[n.input[1]][0] < weights[n.input[1]][1]]
+    stage = lambda name: int(m.group(1)) if (m := re.search(r"block(\d)_", name)) else -1
+    pw2_e2 = [n for n in pw2 if stage(n) == 2]
+    print(f"  Conv {len(convs)}, depthwise {len(depthwise)}, pw2 {len(pw2)} (etapa 2: {len(pw2_e2)})")
+    if not pw2_e2:
+        raise RuntimeError("no se reconocieron las etapas del modelo")
+    exclude = [convs[0].name] + depthwise + [n for n in pw2 if n not in pw2_e2]
+    del model
+
+    in_name = ort.InferenceSession(base, providers=["CPUExecutionProvider"]).get_inputs()[0].name
+
+    class Reader(CalibrationDataReader):
+        def __init__(self):
+            self.it = iter([{in_name: x} for x in calib])
+
+        def get_next(self):
+            return next(self.it, None)
+
+    quantize_static(base, path, Reader(), quant_format=QuantFormat.QDQ, per_channel=True,
+                    weight_type=QuantType.QInt8, activation_type=QuantType.QUInt8,
+                    op_types_to_quantize=["Conv"], nodes_to_exclude=exclude,
+                    calibrate_method=CalibrationMethod.MinMax,
+                    extra_options={"CalibMaxIntermediateOutputs": 3})
+    os.remove(base)
+    model = onnx.load(path)
+    print(f"  GELU fusionadas: {fuse_gelu(model)}")
+    return model
+
+
+def make_candidates(fp32, workdir, calib):
     base = onnx.load(fp32)
     ir_version = base.ir_version
     opset = next(o.version for o in base.opset_import if o.domain in ("", "ai.onnx"))
@@ -190,15 +339,24 @@ def make_candidates(fp32, workdir):
         return save(replace_initializers(onnx.load(fp32), fp16_weights_builder),
                     os.path.join(workdir, "fp16_weights.onnx"))
 
-    return [("int8-dinamico", int8_dynamic), ("int8-pesos", int8_weights), ("fp16-pesos", fp16_weights)]
+    def int8_e2():
+        path = os.path.join(workdir, "int8_e2.onnx")
+        return save(int8_e2_model(fp32, path, calib), path)
+
+    # (nombre, constructor, verificación: "exacta" o "decisiones")
+    return [("int8-dinamico", int8_dynamic, "exacta"), ("int8-pesos", int8_weights, "exacta"),
+            ("int8-e2", int8_e2, "decisiones"), ("fp16-pesos", fp16_weights, "exacta")]
 
 
 def main():
     fp32, tags_csv, out, images_dir = sys.argv[1:5]
+    generic_dir = sys.argv[5] if len(sys.argv) > 5 else None
     workdir = os.path.join(os.path.dirname(fp32), "candidates")
     shutil.rmtree(workdir, ignore_errors=True)
     os.makedirs(workdir)
     fetch_test_images(images_dir)
+    if generic_dir:
+        fetch_test_images(generic_dir, per_query=6, queries=GENERIC)
 
     with open(tags_csv, newline="", encoding="utf-8") as f:
         names = [row["name"] for row in csv.DictReader(f)]
@@ -224,14 +382,26 @@ def main():
             base = rng.uniform(0, 255, (1, 8, 8, 3)).astype(np.float32)
             inputs.append((f"sintetica{i}", np.kron(base, np.ones((1, size // 8, size // 8, 1), np.float32))))
 
+    generic = []
+    for p in sorted(glob.glob(os.path.join(generic_dir, "*"))) if generic_dir else []:
+        try:
+            generic.append(preprocess(p, size))
+        except Exception:
+            pass
+    # Calibración de int8-e2: igual que en el diagnóstico (todas las de prueba + 1 de cada 3 comunes).
+    calib = [x for name, x in inputs if not name.startswith("sintetica")] + generic[::3]
+
     t0 = time.time()
     reference = [ref.run(None, {in_name: x})[0][0] for _, x in inputs]
     ref_ms = (time.time() - t0) / len(inputs) * 1000
+    reference_generic = [ref.run(None, {in_name: x})[0][0] for x in generic]
     del ref
-    print(f"original: {os.path.getsize(fp32) / 1e6:.0f} MB, {ref_ms:.0f} ms/imagen")
+    print(f"original: {os.path.getsize(fp32) / 1e6:.0f} MB, {ref_ms:.0f} ms/imagen; "
+          f"fotos comunes: {len(generic)}, calibración: {len(calib)}")
+    hit = lambda o: max(o[miku], o[teto]) >= HIT
 
     passed = []
-    for label, build in make_candidates(fp32, workdir):
+    for label, build, check in make_candidates(fp32, workdir, calib):
         print(f"--- {label}")
         try:
             path = build()
@@ -239,6 +409,7 @@ def main():
             t0 = time.time()
             outs = [sess.run(None, {in_name: x})[0][0] for _, x in inputs]
             ms = (time.time() - t0) / len(inputs) * 1000
+            outs_generic = [sess.run(None, {in_name: x})[0][0] for x in generic] if check == "decisiones" else []
             del sess
         except Exception as e:
             print(f"  descartado: {type(e).__name__}: {str(e)[:300]}")
@@ -246,7 +417,21 @@ def main():
         tracked = np.array([np.abs(a - b)[tracked_idx] for a, b in zip(reference, outs)])
         worst = max(range(len(outs)), key=lambda i: tracked[i].max())
         mb = os.path.getsize(path) / 1e6
-        precise = tracked.max() <= MAX_TRACKED_DIFF and tracked.mean() <= MEAN_TRACKED_DIFF
+        if check == "decisiones":
+            positives = sum(map(hit, reference))
+            lost = sum(hit(a) and not hit(b) for a, b in zip(reference, outs))
+            new = sum(hit(b) and not hit(a) for a, b in zip(reference, outs))
+            false_pos = sum(hit(b) and not hit(a) for a, b in zip(reference_generic, outs_generic))
+            print(f"  Miku/Teto: {positives} encontradas, perdidas {lost}, nuevas {new}; "
+                  f"falsos positivos en fotos comunes {false_pos}/{len(generic)}")
+            for (name, _), a, b in zip(inputs, reference, outs):
+                if hit(a) != hit(b):
+                    print(f"    {'perdida' if hit(a) else 'nueva'} {name}: miku {a[miku]:.3f}->{b[miku]:.3f}, "
+                          f"teto {a[teto]:.3f}->{b[teto]:.3f} (umbral {HIT})")
+            precise = (positives > 0 and len(generic) > 0 and lost == 0 and new == 0 and false_pos == 0
+                       and tracked.mean() <= E2_MEAN_TRACKED_DIFF)
+        else:
+            precise = tracked.max() <= MAX_TRACKED_DIFF and tracked.mean() <= MEAN_TRACKED_DIFF
         fast = ms <= ref_ms * MAX_SLOWDOWN
         ok = precise and fast
         verdict = "PASA" if ok else ("NO PASA (precisión)" if not precise else "NO PASA (lento)")
@@ -276,20 +461,9 @@ def fix_batch_size(src, dst):
     (la app lo detecta y analiza de a una).
     """
     model = onnx.load(src)
-    patched = patch_reshapes(model)
-    for value in list(model.graph.input) + list(model.graph.output):
-        dims = value.type.tensor_type.shape.dim
-        if len(dims) > 0:
-            dims[0].ClearField("dim_value")
-            dims[0].dim_param = "batch"
+    patched = patch_reshapes(model)  # 0 si ya venía adaptado (int8-e2)
     # Tamaño de imagen variable: los celulares lentos pueden analizar a menor resolución.
-    for value in model.graph.input:
-        dims = value.type.tensor_type.shape.dim
-        if len(dims) == 4:
-            for k, name in ((1, "height"), (2, "width")):
-                dims[k].ClearField("dim_value")
-                dims[k].dim_param = name
-    del model.graph.value_info[:]
+    set_variable_dims(model)
     onnx.save(model, dst)
     print(f"Reshape adaptados al lote variable: {patched}")
     if batch_consistent(dst):

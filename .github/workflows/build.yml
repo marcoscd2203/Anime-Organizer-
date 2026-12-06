@@ -10,17 +10,12 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  model:
+    # El modelo se comprime y se verifica en ARM, como el procesador de los celulares:
+    # los cálculos INT8 de x86 redondean distinto y no sirven para decidir.
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v5
-
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - uses: gradle/actions/setup-gradle@v4
 
       - name: Caché del modelo
         uses: actions/cache@v4
@@ -38,6 +33,33 @@ jobs:
       - name: Verificar el filtro de color
         continue-on-error: true
         run: python3 scripts/check_color_filter.py app/src/main/assets/model.onnx app/src/main/assets/selected_tags.csv model-cache/test-images model-cache/generic-images
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modelo
+          path: |
+            app/src/main/assets/model.onnx
+            app/src/main/assets/selected_tags.csv
+          retention-days: 3
+
+  build:
+    needs: model
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Modelo comprimido en ARM
+        uses: actions/download-artifact@v4
+        with:
+          name: modelo
+          path: app/src/main/assets
 
       - name: Preparar la firma fija
         # Con la misma clave en cada versión, Android actualiza sin desinstalar
@@ -80,6 +102,8 @@ jobs:
           path: dist/AnimeOrganizer.apk
 
       - name: Publicar en Releases
+        # Solo desde main: las ramas compilan para probar sin llegar a los teléfonos.
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
