@@ -34,9 +34,10 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 ### Velocidad
 - **Modelo INT8 parcial (1.9):** las convoluciones 1x1 que expanden canales (todas las etapas)
   y las que los reducen en la etapa 2 calculan en INT8, calibradas con imágenes reales; la GELU
-  va fusionada. En ARM: ~367 ms por imagen a 384 px con 4 hilos (≈25 % menos que el INT8
-  más simple probado) y el modelo baja de 194 MB (FP16) a ~170 MB. Sin detecciones perdidas
-  ni falsos positivos nuevos en las imágenes de prueba.
+  va fusionada. En el servidor ARM de GitHub: 445 ms por imagen a 448 px contra 1141 ms del
+  modelo FP16 de la 1.8 (~2,5 veces más rápido), y el modelo baja de 194 a 170 MB. Sin
+  detecciones perdidas ni falsos positivos nuevos en las imágenes de prueba. El modelo se
+  comprime y verifica en ARM porque en x86 el INT8 redondea distinto.
 - **Modos de búsqueda:** Rápido (por defecto), Equilibrado y Exhaustivo.
 - **Filtro de color previo:** en milisegundos descarta, sin usar la IA, las imágenes sin pelo
   turquesa/celeste (Miku, Snow Miku) ni rojo/rosa (Teto, Sakura Miku). En modo Equilibrado se

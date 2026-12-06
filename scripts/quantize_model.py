@@ -6,8 +6,9 @@ responda casi igual que el original con imágenes reales de prueba:
   2. int8-pesos    : pesos guardados en INT8 por canal; cálculos en float32. ~1/4.
   3. int8-e2       : INT8 estático (calibrado con imágenes) en las convoluciones 1x1 que
                      expanden canales de todas las etapas y en las que los reducen solo en la
-                     etapa 2; GELU fusionada. ~170 MB y ~25 % más rápido en ARM (rama diag,
-                     "Diagnóstico 5"). Se verifica por decisiones, no por diferencia exacta.
+                     etapa 2; GELU fusionada. ~170 MB; en el CI ARM, 445 ms/imagen contra
+                     1141 de fp16-pesos. Se verifica por decisiones, no por diferencia exacta.
+                     Se elige y verifica en ARM: en x86 el INT8 redondea distinto.
   4. fp16-pesos    : pesos guardados en float16; cálculos en float32. ~1/2.
   5. original      : si ninguno pasa la verificación.
 
