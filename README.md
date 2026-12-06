@@ -74,7 +74,7 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 - **Guardado cada 200 imágenes:** si el proceso se corta, el siguiente escaneo sigue desde ahí.
 
 ### Actualizaciones automáticas
-- Cada 12 horas (y con "Buscar ahora" en Ajustes) consulta la última versión principal en GitHub
+- Cada 30 minutos (y con "Buscar ahora" en Ajustes) consulta la última versión principal en GitHub
   Releases, la descarga (por defecto solo con Wi-Fi), comprueba que esté firmada con la misma clave
   que la instalada y la instala. Nunca durante una búsqueda.
 - La descarga (~230 MB) la hace el administrador de descargas de Android: muestra el progreso en la

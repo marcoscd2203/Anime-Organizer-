@@ -213,7 +213,7 @@ private fun UpdatesCard() {
     SectionCard("Actualizaciones", icon = Icons.Outlined.SystemUpdate, subtitle = "Versión instalada: ${updater.currentVersion}") {
         SwitchRow(
             title = "Actualizar sola",
-            description = "Busca versiones nuevas en GitHub cada 12 horas, las descarga y las instala. " +
+            description = "Busca versiones nuevas en GitHub cada 30 minutos, las descarga y las instala. " +
                 "Nunca durante una búsqueda.",
             checked = u.auto,
             onChange = updater::setAuto,
