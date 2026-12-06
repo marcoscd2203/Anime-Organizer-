@@ -1,4 +1,4 @@
-# Anime Organizer 1.11
+# Anime Organizer 1.12
 
 App Android (11 o superior) que encuentra imágenes de **Hatsune Miku** y **Kasane Teto** en el
 teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Teto`.
@@ -76,8 +76,9 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
   tarea en segundo plano que Android corta a los ~10 minutos, y por eso nunca terminaba.
 - En Ajustes → Actualizaciones, "Cancelar descarga" la detiene y borra lo bajado. La actualización
   automática no vuelve a bajar esa versión: solo con "Buscar ahora" o cuando salga una más nueva.
-- Android pide permitir "instalar apps desconocidas" la primera vez. Desde Android 12, una vez que
-  la app se actualizó a sí misma, las siguientes se instalan sin preguntar.
+- Android pide permitir "instalar apps desconocidas" la primera vez. La instalación es la normal de
+  Android: con la versión descargada y verificada se abre su pantalla "¿Querés actualizar esta app?"
+  (o se toca la notificación, o **Instalar versión X** en Ajustes) y se confirma con Actualizar.
 - Solo funciona con la firma fija (secretos `SIGNING_KEYSTORE_B64` y `SIGNING_PASSWORD`): las
   versiones con firma temporal se publican como "de prueba" y el actualizador las ignora.
 
@@ -105,6 +106,13 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
   "Anime Studio", y se puede elegir a mano otra app o carpeta (se recuerda). Buscar por nombre,
   ordenar por fecha, tamaño o nombre, ver en grande manteniendo apretada una imagen, **mover** a `Pictures/Anime Studio` o **eliminar** (van a la
   papelera de Android, recuperables unos 30 días). Ambas acciones piden confirmación del sistema.
+- **Papelera:** botón con el tacho arriba a la derecha, o manteniendo apretado el ícono de la app
+  → "Papelera". Muestra las imágenes en la papelera de Android con los días que les quedan;
+  se pueden marcar (o "Todas") y **restaurar** a su carpeta o **eliminar para siempre** (pide
+  confirmación). Android solo deja ver las que la app puede leer.
+- **Salir:** botón de apagado arriba a la derecha. Cancela la búsqueda si hay una (guardando lo
+  analizado), detiene el servicio en segundo plano y cierra la app por completo, también de
+  "Recientes". No deja salir mientras se están moviendo imágenes.
 - **Configurar:** sensibilidad (con el número de resultados en vivo), personajes, rasgos, dudosas,
   recortes, fotogramas de GIF y memoria de escaneo.
 

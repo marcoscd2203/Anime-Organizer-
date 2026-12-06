@@ -1,5 +1,19 @@
 package com.animeorganizer.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.os.Process
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.Color
+import com.animeorganizer.ScanService
+import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -56,6 +70,8 @@ enum class Tab(val label: String, val icon: ImageVector, val selectedIcon: Image
 
 @Composable
 fun AppRoot(
+    /** Aumenta cada vez que se abre la app desde el acceso directo "Papelera". */
+    trashRequests: Int = 0,
     vm: Organizer = (LocalContext.current.applicationContext as AnimeOrganizerApp).organizer,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -65,6 +81,49 @@ fun AppRoot(
     var reviewFilter by rememberSaveable { mutableStateOf(ReviewFilter.ALL) }
     val snackbar = remember { SnackbarHostState() }
     val selectedCount = state.selectedCandidates.size
+    val context = LocalContext.current
+    val exitScope = rememberCoroutineScope()
+    var showTrash by rememberSaveable { mutableStateOf(false) }
+    var confirmExit by remember { mutableStateOf(false) }
+    var exiting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(trashRequests) { if (trashRequests > 0) showTrash = true }
+
+    if (confirmExit) {
+        val busy = state.moving || studioState.working
+        AlertDialog(
+            onDismissRequest = { confirmExit = false },
+            icon = { Icon(Icons.Outlined.PowerSettingsNew, null) },
+            title = { Text("¿Salir de Anime Organizer?") },
+            text = {
+                Text(
+                    when {
+                        busy -> "Se están moviendo imágenes: esperá a que termine antes de salir."
+                        state.scanning -> "Hay una búsqueda en curso: se cancela y se guarda lo analizado " +
+                            "(la próxima búsqueda sigue desde ahí). La app se cierra por completo."
+                        else -> "La app se cierra por completo y deja de ocupar memoria."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy && !exiting,
+                    onClick = {
+                        exiting = true
+                        exitScope.launch {
+                            exitApp(context, vm)
+                        }
+                    },
+                ) { Text(if (exiting) "Cerrando…" else "Salir") }
+            },
+            dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Cancelar") } },
+        )
+    }
+
+    if (showTrash) {
+        TrashScreen(onClose = { showTrash = false }, onChanged = { studio.load() })
+        return
+    }
 
     LaunchedEffect(state.message) {
         state.message?.let {
@@ -89,7 +148,16 @@ fun AppRoot(
     }
 
     Scaffold(
-        topBar = { BrandHeader(subtitle) },
+        topBar = {
+            BrandHeader(subtitle) {
+                IconButton(onClick = { showTrash = true }) {
+                    Icon(Icons.Outlined.Delete, contentDescription = "Papelera", tint = Color.White)
+                }
+                IconButton(onClick = { confirmExit = true }) {
+                    Icon(Icons.Outlined.PowerSettingsNew, contentDescription = "Salir", tint = Color.White)
+                }
+            }
+        },
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -147,4 +215,19 @@ fun AppRoot(
             }
         }
     }
+}
+
+/** Cierra la app por completo: búsqueda, servicio, notificación, pantalla y proceso. */
+private suspend fun exitApp(context: Context, vm: Organizer) {
+    vm.shutdown()
+    context.stopService(Intent(context, ScanService::class.java))
+    (context.findActivity())?.finishAndRemoveTask()
+    // Sin proceso no queda nada en memoria ni en "Recientes".
+    Process.killProcess(Process.myPid())
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

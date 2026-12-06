@@ -6,13 +6,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.FileProvider
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -47,6 +47,8 @@ data class UpdateState(
     val lastCheck: Long = 0,
     /** Hay una descarga en curso o en pausa (se puede cancelar). */
     val downloading: Boolean = false,
+    /** Versión ya descargada y verificada, lista para abrir el instalador. */
+    val ready: String? = null,
 )
 
 /**
@@ -54,8 +56,10 @@ data class UpdateState(
  *  - Consulta la última versión principal (las que publica GitHub con la firma fija).
  *  - Descarga la APK (por defecto solo con Wi-Fi) y comprueba que esté firmada con la
  *    misma clave que la app instalada; si no, no la instala.
- *  - La instala con el instalador de Android. Desde Android 12, si la app ya se
- *    actualizó a sí misma antes, lo hace sin preguntar; si no, pide confirmación.
+ *  - La instala con el instalador normal de Android (la pantalla de "¿Querés actualizar
+ *    esta app?"): se abre sola si la app está a la vista y siempre queda una notificación
+ *    y un botón "Instalar" en Ajustes. Antes usaba PackageInstaller en sesión, que en varios
+ *    teléfonos fallaba o se cortaba sin mostrar nada.
  *  - Nunca instala en medio de una búsqueda: espera a que termine.
  */
 class Updater(private val context: Context) {
@@ -66,6 +70,7 @@ class Updater(private val context: Context) {
             wifiOnly = prefs.getBoolean("wifiOnly", true),
             status = prefs.getString("status", null) ?: "",
             lastCheck = prefs.getLong("lastCheck", 0),
+            ready = prefs.getString("verified", null),
         ),
     )
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -163,7 +168,11 @@ class Updater(private val context: Context) {
                 status("Descargando la versión ${release.version}… (ver la notificación)")
                 return@withContext true
             }
-            verify(release.version, apk)
+            if (prefs.getString("verified", null) != release.version) {
+                verify(release.version, apk)
+                prefs.edit().putString("verified", release.version).apply()
+                _state.update { it.copy(ready = release.version) }
+            }
             if (isScanning()) {
                 status("Versión ${release.version} lista: se instala cuando termine la búsqueda.")
                 return@withContext false // WorkManager reintenta más tarde.
@@ -173,7 +182,6 @@ class Updater(private val context: Context) {
                 notifyPermission(release.version)
                 return@withContext true
             }
-            status("Instalando la versión ${release.version}…")
             install(release.version, apk)
             true
         } catch (e: Exception) {
@@ -246,7 +254,7 @@ class Updater(private val context: Context) {
             .setDestinationUri(android.net.Uri.fromFile(apk))
         val id = downloadManager.enqueue(request)
         prefs.edit().putLong("downloadId", id).putString("downloadVersion", release.version)
-            .remove("downloaded").apply()
+            .remove("downloaded").remove("verified").apply()
     }
 
     /** Estado y progreso (bytes, total) de una descarga. */
@@ -287,11 +295,11 @@ class Updater(private val context: Context) {
     fun cancelDownload() {
         val id = prefs.getLong("downloadId", -1)
         val version = prefs.getString("downloadVersion", null)
-        prefs.edit().remove("downloadId").remove("downloadVersion").remove("downloaded")
+        prefs.edit().remove("downloadId").remove("downloadVersion").remove("downloaded").remove("verified")
             .putString("cancelledVersion", version).apply()
         if (id >= 0) runCatching { downloadManager.remove(id) }
         runCatching { downloads.listFiles()?.forEach { it.delete() } }
-        _state.update { it.copy(downloading = false, progress = null) }
+        _state.update { it.copy(downloading = false, progress = null, ready = null) }
         status("Descarga cancelada." + (version?.let { " La versión $it se baja solo si tocás \"Buscar ahora\"." } ?: ""))
     }
 
@@ -332,30 +340,52 @@ class Updater(private val context: Context) {
         }
     }
 
+    private fun installIntent(apk: File): Intent {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
+        return Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    /**
+     * Abre el instalador de Android. Si la app no está a la vista, Android no deja abrirlo
+     * desde segundo plano: queda la notificación (y el botón de Ajustes) para tocar.
+     */
     private fun install(version: String, apk: File) {
-        val installer = context.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(context.packageName)
-            setSize(apk.length())
-            if (Build.VERSION.SDK_INT >= 31) {
-                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-            }
+        val intent = installIntent(apk)
+        status("Versión $version lista: tocá \"Instalar\" y confirmá en la pantalla de Android.")
+        notify(
+            RESULT_ID,
+            builder("Versión $version lista", "Tocá para instalar la actualización.")
+                .setContentIntent(
+                    PendingIntent.getActivity(
+                        context, 5, intent,
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    ),
+                )
+                .setAutoCancel(true),
+        )
+        runCatching { context.startActivity(intent) }
+    }
+
+    /** Botón "Instalar" de Ajustes: abre el instalador con la versión ya descargada. */
+    fun installReady(): Boolean {
+        val version = prefs.getString("verified", null) ?: return false
+        val apk = runCatching { apkFor(version) }.getOrNull()
+        if (apk == null || !apk.exists()) {
+            prefs.edit().remove("verified").remove("downloaded").apply()
+            _state.update { it.copy(ready = null) }
+            status("La descarga de la versión $version ya no está: tocá \"Buscar ahora\".")
+            return false
         }
-        val id = installer.createSession(params)
-        installer.openSession(id).use { session ->
-            apk.inputStream().use { input ->
-                session.openWrite("AnimeOrganizer.apk", 0, apk.length()).use { out ->
-                    input.copyTo(out, 1 shl 16)
-                    session.fsync(out)
-                }
-            }
-            val intent = Intent(context, InstallReceiver::class.java).putExtra(InstallReceiver.VERSION, version)
-            val pending = PendingIntent.getBroadcast(
-                context, id, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-            )
-            session.commit(pending.intentSender)
+        if (!canInstall()) {
+            status("Falta permitir que la app instale actualizaciones (botón \"Permitir\").")
+            return false
         }
+        cancelNotification(RESULT_ID)
+        return runCatching { context.startActivity(installIntent(apk)) }.onFailure {
+            status("No se pudo abrir el instalador: ${it.message ?: it.javaClass.simpleName}")
+        }.isSuccess
     }
 
     private fun isMetered(): Boolean {
@@ -428,7 +458,8 @@ class Updater(private val context: Context) {
     /** Después de actualizarse: limpiar la descarga y avisar. */
     fun onUpdated() {
         runCatching { downloads.listFiles()?.forEach { it.delete() } }
-        prefs.edit().remove("downloadId").remove("downloadVersion").remove("downloaded").apply()
+        prefs.edit().remove("downloadId").remove("downloadVersion").remove("downloaded").remove("verified").apply()
+        _state.update { it.copy(ready = null) }
         status("Actualizada a la versión $currentVersion.")
         notify(RESULT_ID, builder("Anime Organizer actualizada", "Ya tenés la versión $currentVersion.").setAutoCancel(true))
     }

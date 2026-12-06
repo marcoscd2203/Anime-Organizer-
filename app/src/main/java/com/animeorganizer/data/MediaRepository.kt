@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.MediaStore
 
 object MediaRepository {
@@ -83,6 +84,49 @@ object MediaRepository {
      * MediaStore: no se recomprime ni se copia. Requiere que el usuario haya
      * aceptado antes la solicitud de `MediaStore.createWriteRequest`.
      */
+    /**
+     * Imágenes en la papelera de Android (las que la app puede ver), de la más reciente a la más
+     * vieja. Android las borra solas al vencer el plazo ([TrashedImage.expiresAt], unos 30 días).
+     */
+    fun queryTrashed(context: Context): List<TrashedImage> {
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.VOLUME_NAME,
+            MediaStore.Images.Media.SIZE,
+            MediaStore.MediaColumns.DATE_EXPIRES,
+        )
+        val args = Bundle().apply {
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_ONLY)
+            putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.MediaColumns.DATE_EXPIRES))
+            putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
+        }
+        val result = ArrayList<TrashedImage>()
+        context.contentResolver.query(collection, projection, args, null)?.use { c ->
+            val iId = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+            val iName = c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+            val iVolume = c.getColumnIndexOrThrow(MediaStore.Images.Media.VOLUME_NAME)
+            val iSize = c.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
+            val iExpires = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_EXPIRES)
+            while (c.moveToNext()) {
+                val volume = c.getString(iVolume) ?: MediaStore.VOLUME_EXTERNAL_PRIMARY
+                result += TrashedImage(
+                    uri = ContentUris.withAppendedId(MediaStore.Images.Media.getContentUri(volume), c.getLong(iId)),
+                    name = c.getString(iName) ?: "imagen",
+                    sizeBytes = c.getLong(iSize),
+                    expiresAt = c.getLong(iExpires),
+                )
+            }
+        }
+        return result
+    }
+
+    /** Pide sacar de la papelera ([restore]) o borrar para siempre. */
+    fun trashActionRequest(context: Context, uris: List<Uri>, restore: Boolean) =
+        if (restore) MediaStore.createTrashRequest(context.contentResolver, uris, false)
+        else MediaStore.createDeleteRequest(context.contentResolver, uris)
+
     /** Hay permiso para leer las imágenes (necesario para retomar la búsqueda sola). */
     fun canRead(context: Context): Boolean {
         val permission = if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_IMAGES
@@ -130,3 +174,6 @@ object MediaRepository {
             false
         }
 }
+
+/** Imagen en la papelera de Android. [expiresAt] en segundos (época Unix). */
+data class TrashedImage(val uri: Uri, val name: String, val sizeBytes: Long, val expiresAt: Long)

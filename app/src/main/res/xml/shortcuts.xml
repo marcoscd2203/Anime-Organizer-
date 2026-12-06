@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Accesos directos al mantener apretado el ícono de la app. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="papelera"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_trash"
+        android:shortcutShortLabel="@string/shortcut_trash_short"
+        android:shortcutLongLabel="@string/shortcut_trash_long">
+        <intent
+            android:action="com.animeorganizer.OPEN_TRASH"
+            android:targetPackage="com.animeorganizer"
+            android:targetClass="com.animeorganizer.MainActivity" />
+    </shortcut>
+</shortcuts>
