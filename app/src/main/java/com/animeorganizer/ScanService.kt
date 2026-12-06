@@ -61,8 +61,10 @@ class ScanService : Service() {
             keepCpuAwake()
             scope.launch {
                 var lastUpdate = 0L
+                var scanned = false
                 // Si la app se cerró y Android reinició el servicio, espera a que se retome sola.
-                organizer.state.takeWhile { it.scanning || it.resuming }.collect { s ->
+                organizer.state.takeWhile { it.scanning || it.resuming || it.indexing }.collect { s ->
+                    if (s.scanning || s.resuming) scanned = true
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastUpdate >= UPDATE_MS) {
                         lastUpdate = now
@@ -70,17 +72,18 @@ class ScanService : Service() {
                         notify(PROGRESS_ID, progressNotification(s))
                     }
                 }
-                finish(organizer.state.value)
+                finish(organizer.state.value, scanned)
             }
         }
         // Si Android cierra el proceso a mitad de búsqueda, lo vuelve a iniciar y se retoma.
         return START_STICKY
     }
 
-    private fun finish(state: UiState) {
+    private fun finish(state: UiState, scanned: Boolean) {
         releaseWakeLock()
+        watching = false
         val summary = state.summary
-        if (summary != null) {
+        if (summary != null && scanned) {
             val text = if (summary.cancelled) {
                 "Búsqueda cancelada · ${state.candidates.size} encontradas"
             } else {
@@ -102,6 +105,32 @@ class ScanService : Service() {
     }
 
     private fun progressNotification(state: UiState) =
+        if (state.indexing && !state.scanning) indexNotification(state) else scanNotification(state)
+
+    /** Análisis de la galería para el buscador. */
+    private fun indexNotification(state: UiState): android.app.Notification {
+        val p = state.indexProgress
+        return NotificationCompat.Builder(this, CHANNEL_PROGRESS)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle("Preparando el buscador…")
+            .setContentText(
+                if (p != null && p.total > 0) {
+                    "${p.done} de ${p.total} imágenes" + (p.etaSeconds?.let { " · faltan ~${formatEta(it)}" } ?: "")
+                } else {
+                    p?.phase ?: "Preparando…"
+                },
+            )
+            .setProgress(p?.total ?: 0, p?.done ?: 0, (p?.total ?: 0) == 0)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(openAppIntent())
+            .addAction(0, "Cancelar", cancelIntent())
+            .build()
+    }
+
+    private fun scanNotification(state: UiState) =
         NotificationCompat.Builder(this, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(if (state.resuming) "Retomando la búsqueda…" else "Buscando a Miku y Teto…")

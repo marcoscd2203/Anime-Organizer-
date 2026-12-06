@@ -21,6 +21,9 @@ import com.animeorganizer.data.ScanProgress
 import com.animeorganizer.data.ScanSummary
 import com.animeorganizer.data.SettingsStore
 import com.animeorganizer.data.SystemBatches
+import com.animeorganizer.data.TagIndex
+import com.animeorganizer.ml.TagVocab
+import com.animeorganizer.scan.GalleryIndexer
 import com.animeorganizer.ml.Tagger
 import com.animeorganizer.scan.CandidateBuilder
 import com.animeorganizer.scan.ScanEngine
@@ -78,6 +81,13 @@ data class UiState(
     /** Núcleos que usa la IA y resolución del análisis. */
     val engineThreads: Int = 0,
     val engineSize: Int = 0,
+    /** Se está analizando la galería para el buscador. */
+    val indexing: Boolean = false,
+    val indexProgress: ScanProgress? = null,
+    /** Imágenes que ya están en el índice del buscador. */
+    val indexedCount: Int = 0,
+    /** Cambia cuando el índice tiene imágenes nuevas (la búsqueda se recalcula). */
+    val indexVersion: Int = 0,
 ) {
     val selectedCandidates: List<Candidate>
         get() = candidates.filter { it.uri in selected }
@@ -113,6 +123,21 @@ class Organizer(private val app: Application) {
     private val memoryLoad = scope.async(Dispatchers.IO) {
         cache.load().also { m -> _state.update { it.copy(memoryCount = m.count { e -> e.value.analyzed }) } }
     }
+
+    /** Índice del buscador: etiquetas de cada imagen ya analizada. */
+    private val tagIndex = TagIndex(app.filesDir)
+    private val indexLoad = scope.async(Dispatchers.IO) {
+        tagIndex.load(TagVocab.get(app).signature)
+        publishIndex()
+        tagIndex
+    }
+    private var indexJob: Job? = null
+
+    /** El índice del buscador, cuando terminó de leerse del disco. */
+    suspend fun awaitIndex(): TagIndex = indexLoad.await()
+
+    private fun publishIndex() =
+        _state.update { it.copy(indexedCount = tagIndex.size, indexVersion = tagIndex.version) }
 
     // Resultados crudos de todas las imágenes analizadas en el último escaneo.
     private val lock = Any()
@@ -217,7 +242,7 @@ class Organizer(private val app: Application) {
 
     /** Vuelve a cargar el modelo para usar otra cantidad de imágenes por vez. */
     private fun reloadModel() {
-        if (_state.value.scanning || _state.value.model is ModelStatus.Loading) return
+        if (_state.value.scanning || _state.value.indexing || _state.value.model is ModelStatus.Loading) return
         val t = tagger
         if (t != null && t.batch == wantedBatch() && t.imageSize == _state.value.settings.searchMode.imageSize) return
         tagger?.close()
@@ -230,6 +255,7 @@ class Organizer(private val app: Application) {
     fun startScan() {
         val t = tagger ?: return showMessage("El reconocimiento todavía no está listo.")
         if (scanJob?.isActive == true) return
+        if (indexJob?.isActive == true) return showMessage("Esperá a que termine de preparar el buscador (o cancelalo).")
         val settings = _state.value.settings
         if (settings.enabled.isEmpty()) return showMessage("Activá al menos un personaje en Configurar.")
 
@@ -253,7 +279,8 @@ class Organizer(private val app: Application) {
             if (!settings.foldersInitialized) loadFolders()
             val settings = _state.value.settings
             val memory = memoryLoad.await()
-            val engine = ScanEngine(app, t, memory, guard)
+            val index = runCatching { indexLoad.await() }.getOrNull()
+            val engine = ScanEngine(app, t, memory, guard, index)
             try {
                 val output = engine.run(
                     settings,
@@ -261,7 +288,9 @@ class Organizer(private val app: Application) {
                     onResult = ::onResult,
                     onCheckpoint = {
                         cache.save(memory)
+                        index?.save()
                         _state.update { it.copy(memoryCount = memory.count { e -> e.value.analyzed }) }
+                        if (index != null) publishIndex()
                     },
                 )
                 guard.scanEnded()
@@ -283,13 +312,62 @@ class Organizer(private val app: Application) {
                 _state.update { it.copy(scanning = false, progress = null, message = "Error al escanear: ${e.message}") }
             } finally {
                 withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                    index?.save()
                     cache.save(memory)
                     // Copia en Descargas: sobrevive aunque se desinstale la app.
                     if (memory.isNotEmpty()) backup.save(cache, memory)
                 }
                 _state.update { it.copy(memoryCount = memory.count { e -> e.value.analyzed }) }
+                if (index != null) publishIndex()
             }
         }
+    }
+
+    // ---------- Buscador ----------
+
+    /**
+     * Analiza con la IA las imágenes que todavía no están en el índice del buscador
+     * (todas las carpetas incluidas en Configurar, y la de Miku y Teto).
+     */
+    fun startIndexing() {
+        val t = tagger ?: return showMessage("El reconocimiento todavía no está listo.")
+        if (indexJob?.isActive == true) return
+        if (scanJob?.isActive == true) return showMessage("Esperá a que termine la búsqueda de Miku y Teto.")
+        _state.update { it.copy(indexing = true, indexProgress = ScanProgress("Buscando imágenes…", 0, 0)) }
+        runCatching { ScanService.start(app) }
+        indexJob = scope.launch {
+            val index = indexLoad.await()
+            try {
+                val excluded = _state.value.settings.excludedFolders
+                val images = withContext(Dispatchers.IO) { MediaRepository.queryImages(app) }
+                // Lo borrado ya no ocupa lugar (si no se pudo leer la galería, no se toca nada).
+                if (images.isNotEmpty()) index.retain(images.mapTo(HashSet()) { it.cacheKey })
+                val wanted = images.filter { MediaRepository.isInTarget(it) || !MediaRepository.isExcluded(it, excluded) }
+                val added = GalleryIndexer(app, t, index).run(
+                    wanted,
+                    onProgress = { p -> _state.update { it.copy(indexProgress = p) } },
+                    onCheckpoint = {
+                        index.save()
+                        publishIndex()
+                    },
+                )
+                showMessage(
+                    if (added == 0) "El buscador ya estaba al día." else "Buscador listo: ${added.grouped()} imágenes nuevas analizadas.",
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                showMessage("Error al preparar el buscador: ${e.message}")
+            } finally {
+                withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { index.save() }
+                publishIndex()
+                _state.update { it.copy(indexing = false, indexProgress = null) }
+            }
+        }
+    }
+
+    fun cancelIndexing() {
+        indexJob?.cancel()
     }
 
     private fun onResult(result: ImageResult) {
@@ -311,6 +389,7 @@ class Organizer(private val app: Application) {
 
     fun cancelScan() {
         scanJob?.cancel()
+        indexJob?.cancel() // La notificación cancela lo que esté en curso.
     }
 
     /**
@@ -318,9 +397,9 @@ class Organizer(private val app: Application) {
      * de escaneo, así al volver a abrir la app no se toma como un cierre inesperado.
      */
     suspend fun shutdown() {
-        val job = scanJob ?: return
-        job.cancel()
-        kotlinx.coroutines.withTimeoutOrNull(8_000) { job.join() }
+        val jobs = listOfNotNull(scanJob, indexJob)
+        jobs.forEach { it.cancel() }
+        kotlinx.coroutines.withTimeoutOrNull(8_000) { jobs.forEach { it.join() } }
     }
 
     /** Vuelve a aplicar los ajustes a los resultados, sin usar el modelo. */

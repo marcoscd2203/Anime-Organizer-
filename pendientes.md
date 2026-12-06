@@ -8,6 +8,7 @@
 | 1.11 | Mover sin tocar "Permitir" en cada bloque, con el permiso "Gestión de contenido multimedia" (`MANAGE_MEDIA`, Android 12+). El aviso para activarlo está en `ui/MediaAccess.kt` | Publicada (PR #3) |
 | 1.12 | Botón **Salir**, **Papelera** con acceso directo e **instalador normal** de Android para las actualizaciones | Publicada (PR #4) |
 | 1.13 | Versiones de Miku (Snow, Sakura, Append, Magical Mirai, Racing, Chibi) cuentan como Miku y se muestran en Revisar; al actualizar solo se vuelven a analizar las imágenes con indicios; indicador de versión nueva y búsqueda de actualizaciones cada 30 minutos | Publicada (PR #6) |
+| 1.14 | Buscador de cualquier personaje o descripción: índice de etiquetas de la galería, consultas en español o por nombre que se convierten en etiquetas con Danbooru y traducción, mover resultados a una carpeta | Publicada |
 
 ### Detalle de la 1.12
 - **Salir** (ícono de apagado en el encabezado, `ui/AppRoot.kt`):
@@ -31,6 +32,7 @@
 - [ ] **Pasar de 1.11 a 1.12.** Todavía usa el instalador viejo y puede fallar. Si falla, instalar la APK a mano desde la Release v1.12; desde ahí, las siguientes usan el instalador normal.
 - [ ] **Confirmar que el actualizador funciona** cuando salga la 1.13: debe aparecer la pantalla "¿Querés actualizar esta app?".
 - [ ] **Probar la 1.13:** volver a escanear y comprobar que solo se repasan las imágenes con indicios (no toda la galería) y que aparecen las etiquetas de versión (Snow Miku…) en Revisar.
+- [ ] **Probar la 1.14:** "Preparar el buscador", buscar un personaje que el modelo no conoce (por rasgos), una descripción en español y "sin" algo; mover resultados a una carpeta.
 - [ ] **Probar el indicador de versión nueva** cuando salga la 1.14: ícono arriba, punto en Ajustes y aviso con "Descargar" (la búsqueda corre cada 30 minutos).
 - [ ] **Revisar la Papelera.** Comprobar si muestra imágenes que mandaron a la papelera otras apps; depende de lo que MediaStore deje leer.
 - [ ] **Revisar la memoria de escaneo al salir.** Probar **Salir** en medio de una búsqueda y comprobar que al volver no se pierde lo analizado ni aparece un aviso de cierre inesperado.

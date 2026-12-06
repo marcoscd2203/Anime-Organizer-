@@ -13,6 +13,7 @@ import com.animeorganizer.data.ScanCache
 import com.animeorganizer.data.ScanProgress
 import com.animeorganizer.data.ScanSummary
 import com.animeorganizer.data.SearchMode
+import com.animeorganizer.data.TagIndex
 import com.animeorganizer.ml.EvidenceEngine
 import com.animeorganizer.ml.Tagger
 import com.animeorganizer.ml.TrackedTags
@@ -41,6 +42,8 @@ class ScanEngine(
     private val tagger: Tagger,
     private val memory: MutableMap<String, ScanCache.Entry>,
     private val guard: CrashGuard,
+    /** Índice del buscador: se completa con lo que la IA ya analiza en la búsqueda. */
+    private val index: TagIndex? = null,
 ) {
     class Output(val summary: ScanSummary, val fingerprints: List<Fingerprint>)
 
@@ -334,7 +337,10 @@ class ScanEngine(
     private fun analyzeBatch(items: List<Prepared.ToAnalyze>, settings: AppSettings): List<ScanCache.Entry?> {
         val fresh = items.filter { it.previous == null }
         val firsts: Map<Prepared.ToAnalyze, FloatArray> = try {
-            fresh.zip(tagger.scoreAll(fresh.map { it.frames.first() })).toMap()
+            val scores = tagger.scoreAll(fresh.map { it.frames.first() }) { i, raw ->
+                index?.put(fresh[i].image.cacheKey, raw)
+            }
+            fresh.zip(scores).toMap()
         } catch (e: Throwable) {
             emptyMap() // Si falla el lote completo, se prueba de a una.
         }
@@ -360,7 +366,11 @@ class ScanEngine(
 
         var analyzed = previous?.frames ?: 0
         if (previous == null) {
-            merge(first ?: tagger.score(frames.first()))
+            merge(
+                first ?: tagger.scoreAll(listOf(frames.first())) { _, raw ->
+                    index?.put(item.image.cacheKey, raw)
+                }.first(),
+            )
             analyzed = 1
             // Más fotogramas del GIF solo si hay indicios (en modo exhaustivo, siempre).
             for (k in 1 until frames.size) {
