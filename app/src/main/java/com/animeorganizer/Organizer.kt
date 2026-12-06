@@ -313,6 +313,16 @@ class Organizer(private val app: Application) {
         scanJob?.cancel()
     }
 
+    /**
+     * Para "Salir": cancela la búsqueda (si hay una) y espera a que termine de guardar la memoria
+     * de escaneo, así al volver a abrir la app no se toma como un cierre inesperado.
+     */
+    suspend fun shutdown() {
+        val job = scanJob ?: return
+        job.cancel()
+        kotlinx.coroutines.withTimeoutOrNull(8_000) { job.join() }
+    }
+
     /** Vuelve a aplicar los ajustes a los resultados, sin usar el modelo. */
     private fun rebuild() {
         rebuildJob?.cancel()

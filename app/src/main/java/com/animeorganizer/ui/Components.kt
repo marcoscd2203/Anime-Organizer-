@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,7 +58,12 @@ import com.animeorganizer.ui.theme.characterColor
 import kotlin.math.roundToInt
 
 @Composable
-fun BrandHeader(subtitle: String, title: String = "Anime Organizer") {
+fun BrandHeader(
+    subtitle: String,
+    title: String = "Anime Organizer",
+    navigation: (@Composable () -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -66,7 +72,7 @@ fun BrandHeader(subtitle: String, title: String = "Anime Organizer") {
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            AppGlyph(40.dp)
+            if (navigation != null) navigation() else AppGlyph(40.dp)
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
                 Text(
@@ -77,6 +83,7 @@ fun BrandHeader(subtitle: String, title: String = "Anime Organizer") {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            actions()
         }
     }
 }
