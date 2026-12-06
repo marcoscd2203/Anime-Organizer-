@@ -27,7 +27,7 @@ object MediaRepository {
 
     /** Normaliza una carpeta elegida; null si Android no permite guardar imágenes ahí. */
     fun validBase(path: String): String? {
-        val parts = path.replace('\', '/').split('/').map { it.trim() }.filter { it.isNotEmpty() }
+        val parts = path.replace("\\", "/").split('/').map { it.trim() }.filter { it.isNotEmpty() }
         if (parts.isEmpty()) return null
         val root = IMAGE_ROOTS.firstOrNull { it.equals(parts[0], ignoreCase = true) } ?: return null
         return (listOf(root) + parts.drop(1)).joinToString("/") + "/"
