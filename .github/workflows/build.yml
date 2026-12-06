@@ -80,6 +80,8 @@ jobs:
           path: dist/AnimeOrganizer.apk
 
       - name: Publicar en Releases
+        # Solo desde main: las ramas compilan para probar sin llegar a los teléfonos.
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
