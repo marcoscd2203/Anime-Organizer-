@@ -7,6 +7,7 @@ import android.provider.MediaStore
 import androidx.activity.result.IntentSenderRequest
 import com.animeorganizer.data.MediaImage
 import com.animeorganizer.data.MediaRepository
+import com.animeorganizer.data.SystemBatches
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -75,7 +76,7 @@ class Studio(private val app: Application) {
     val state: StateFlow<StudioState> = _state.asStateFlow()
 
     private var all: List<MediaImage> = emptyList()
-    private var pending: Pair<Action, List<MediaImage>>? = null
+    private var pending: Pair<Action, SystemBatches<MediaImage>>? = null
 
     private enum class Action { MOVE, TRASH }
 
@@ -126,24 +127,37 @@ class Studio(private val app: Application) {
     fun prepareMove(): IntentSenderRequest? {
         val items = selectedImages().filterNot { MediaRepository.normalize(it.relativePath) == TARGET }
         if (items.isEmpty()) return null.also { report("Las imágenes marcadas ya están en $TARGET_DISPLAY.") }
-        pending = Action.MOVE to items
-        val request = MediaStore.createWriteRequest(app.contentResolver, items.map { it.uri })
-        return IntentSenderRequest.Builder(request.intentSender).build()
+        return start(Action.MOVE, items)
     }
 
     /** Enviar a la papelera: Android pide confirmación y se pueden recuperar unos 30 días. */
     fun prepareTrash(): IntentSenderRequest? {
         val items = selectedImages()
         if (items.isEmpty()) return null
-        pending = Action.TRASH to items
-        val request = MediaRepository.trashRequest(app, items.map { it.uri })
+        return start(Action.TRASH, items)
+    }
+
+    /** Con muchas imágenes, Android pide confirmación en bloques ([SystemBatches]). */
+    private fun start(action: Action, items: List<MediaImage>): IntentSenderRequest {
+        val batches = SystemBatches(items) { it.uri }
+        pending = action to batches
+        return requestFor(action, batches)
+    }
+
+    private fun requestFor(action: Action, batches: SystemBatches<MediaImage>): IntentSenderRequest {
+        val uris = batches.current()!!
+        val request = if (action == Action.TRASH) MediaRepository.trashRequest(app, uris)
+        else MediaStore.createWriteRequest(app.contentResolver, uris)
         return IntentSenderRequest.Builder(request.intentSender).build()
     }
 
-    fun onSystemResult(granted: Boolean) {
-        val (action, items) = pending ?: return
+    /** Devuelve el siguiente diálogo del sistema si quedan bloques por confirmar. */
+    fun onSystemResult(granted: Boolean): IntentSenderRequest? {
+        val (action, batches) = pending ?: return null
+        if (batches.onResult(granted)) return requestFor(action, batches)
         pending = null
-        if (!granted) return report("Operación cancelada.")
+        val items: List<MediaImage> = batches.granted
+        if (items.isEmpty()) return null.also { report("Operación cancelada.") }
         when (action) {
             // La papelera la aplica el propio sistema al aceptar.
             Action.TRASH -> {
@@ -165,6 +179,7 @@ class Studio(private val app: Application) {
                 }
             }
         }
+        return null
     }
 
     private fun reloadAfterChange() {
