@@ -49,6 +49,8 @@ data class UpdateState(
     val downloading: Boolean = false,
     /** Versión ya descargada y verificada, lista para abrir el instalador. */
     val ready: String? = null,
+    /** Versión publicada más nueva que la instalada (para el indicador de la interfaz). */
+    val available: String? = null,
 )
 
 /**
@@ -64,6 +66,11 @@ data class UpdateState(
  */
 class Updater(private val context: Context) {
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
+
+    // Antes que el estado: se usa para saber si la versión anunciada ya está instalada.
+    val currentVersion: String =
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+
     private val _state = MutableStateFlow(
         UpdateState(
             auto = prefs.getBoolean("auto", true),
@@ -71,6 +78,7 @@ class Updater(private val context: Context) {
             status = prefs.getString("status", null) ?: "",
             lastCheck = prefs.getLong("lastCheck", 0),
             ready = prefs.getString("verified", null),
+            available = prefs.getString("available", null)?.takeIf { compareVersions(it, currentVersion) > 0 },
         ),
     )
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -81,9 +89,6 @@ class Updater(private val context: Context) {
     private fun apkFor(version: String) = File(downloads, "AnimeOrganizer-$version.apk")
 
     private val downloadManager get() = context.getSystemService(android.app.DownloadManager::class.java)
-
-    val currentVersion: String =
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
 
     /** Programa la revisión periódica (o la cancela si se desactivó). */
     fun schedule() {
@@ -127,6 +132,12 @@ class Updater(private val context: Context) {
     /** Android exige permitir "instalar apps desconocidas" para que la app se actualice. */
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
+    /** Recuerda la versión nueva publicada (o que no hay ninguna) para el indicador. */
+    private fun available(version: String?) {
+        prefs.edit().putString("available", version).apply()
+        _state.update { it.copy(available = version) }
+    }
+
     private fun status(text: String) {
         prefs.edit().putString("status", text).apply()
         _state.update { it.copy(status = text) }
@@ -141,6 +152,7 @@ class Updater(private val context: Context) {
             val now = System.currentTimeMillis()
             prefs.edit().putLong("lastCheck", now).apply()
             _state.update { it.copy(lastCheck = now) }
+            available(release?.version?.takeIf { compareVersions(it, currentVersion) > 0 })
             if (release == null) {
                 status("Todavía no hay versiones publicadas con la firma fija.")
                 return@withContext true

@@ -80,6 +80,8 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 - La descarga (~230 MB) la hace el administrador de descargas de Android: muestra el progreso en la
   notificación, sigue aunque se cierre la app y retoma si se corta la conexión. Antes la hacía una
   tarea en segundo plano que Android corta a los ~10 minutos, y por eso nunca terminaba.
+- Cuando hay una versión nueva publicada, la app lo indica (1.13): ícono de actualización arriba,
+  punto en la pestaña Ajustes y un aviso en Actualizaciones con el botón "Descargar".
 - En Ajustes → Actualizaciones, "Cancelar descarga" la detiene y borra lo bajado. La actualización
   automática no vuelve a bajar esa versión: solo con "Buscar ahora" o cuando salga una más nueva.
 - Android pide permitir "instalar apps desconocidas" la primera vez. La instalación es la normal de

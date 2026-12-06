@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Process
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
@@ -77,6 +78,10 @@ fun AppRoot(
     val state by vm.state.collectAsStateWithLifecycle()
     val studio = (LocalContext.current.applicationContext as AnimeOrganizerApp).studio
     val studioState by studio.state.collectAsStateWithLifecycle()
+    val updater = (LocalContext.current.applicationContext as AnimeOrganizerApp).updater
+    val updates by updater.state.collectAsStateWithLifecycle()
+    // Hay una versión nueva publicada: se avisa arriba y en la pestaña Ajustes.
+    val newVersion = updates.available
     var tab by rememberSaveable { mutableStateOf(Tab.SCAN) }
     var reviewFilter by rememberSaveable { mutableStateOf(ReviewFilter.ALL) }
     val snackbar = remember { SnackbarHostState() }
@@ -144,12 +149,24 @@ fun AppRoot(
         Tab.REVIEW -> "${state.candidates.size.grouped()} resultados · ${selectedCount.grouped()} marcadas"
         Tab.ORGANIZE -> "Destino: ${MediaRepository.TARGET_DISPLAY}"
         Tab.STUDIO -> "Imágenes de Anime Studio · ${studioState.images.size.grouped()}"
-        Tab.SETTINGS -> "Sensibilidad, velocidad y memoria"
+        Tab.SETTINGS -> newVersion?.let { "Versión $it disponible · ver Actualizaciones" }
+            ?: "Sensibilidad, velocidad y memoria"
     }
 
     Scaffold(
         topBar = {
             BrandHeader(subtitle) {
+                if (newVersion != null) {
+                    IconButton(onClick = { tab = Tab.SETTINGS }) {
+                        BadgedBox(badge = { Badge() }) {
+                            Icon(
+                                Icons.Outlined.SystemUpdate,
+                                contentDescription = "Versión $newVersion disponible",
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                }
                 IconButton(onClick = { showTrash = true }) {
                     Icon(Icons.Outlined.Delete, contentDescription = "Papelera", tint = Color.White)
                 }
@@ -176,7 +193,15 @@ fun AppRoot(
                                 Tab.ORGANIZE -> selectedCount
                                 else -> 0
                             }
-                            BadgedBox(badge = { if (count > 0) Badge { Text(if (count > 999) "999+" else "$count") } }) {
+                            val dot = t == Tab.SETTINGS && newVersion != null
+                            BadgedBox(
+                                badge = {
+                                    when {
+                                        count > 0 -> Badge { Text(if (count > 999) "999+" else "$count") }
+                                        dot -> Badge()
+                                    }
+                                },
+                            ) {
                                 Icon(if (tab == t) t.selectedIcon else t.icon, contentDescription = t.label)
                             }
                         },

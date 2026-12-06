@@ -237,6 +237,14 @@ private fun UpdatesCard() {
                 }) { Text("Permitir") }
             }
         }
+        // Indicador: hay una versión nueva publicada y todavía no está lista para instalar.
+        u.available?.takeIf { it != u.ready }?.let { version ->
+            Banner(Icons.Outlined.SystemUpdate, "Versión $version disponible (tenés la ${updater.currentVersion}).") {
+                if (!u.busy && !u.downloading) {
+                    TextButton(onClick = updater::checkNow) { Text("Descargar") }
+                }
+            }
+        }
         if (u.status.isNotBlank()) Text(u.status, style = MaterialTheme.typography.bodyMedium)
         u.progress?.let { p ->
             androidx.compose.material3.LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
