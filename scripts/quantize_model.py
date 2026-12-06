@@ -423,6 +423,10 @@ def main():
             false_pos = sum(hit(b) and not hit(a) for a, b in zip(reference_generic, outs_generic))
             print(f"  Miku/Teto: {positives} encontradas, perdidas {lost}, nuevas {new}; "
                   f"falsos positivos en fotos comunes {false_pos}/{len(generic)}")
+            for (name, _), a, b in zip(inputs, reference, outs):
+                if hit(a) != hit(b):
+                    print(f"    {'perdida' if hit(a) else 'nueva'} {name}: miku {a[miku]:.3f}->{b[miku]:.3f}, "
+                          f"teto {a[teto]:.3f}->{b[teto]:.3f} (umbral {HIT})")
             precise = (positives > 0 and len(generic) > 0 and lost == 0 and new == 0 and false_pos == 0
                        and tracked.mean() <= E2_MEAN_TRACKED_DIFF)
         else:
