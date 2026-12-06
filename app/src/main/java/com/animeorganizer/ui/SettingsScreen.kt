@@ -85,6 +85,9 @@ fun SettingsScreen(state: UiState, vm: Organizer) {
                     Column(Modifier.weight(1f)) {
                         Text(c.displayName)
                         Hint("Rasgos: ${c.traits.description}")
+                        if (c.variants.isNotEmpty()) {
+                            Hint("También reconoce: " + c.variants.joinToString(", ") { it.name })
+                        }
                     }
                     Switch(
                         checked = c in s.enabled,

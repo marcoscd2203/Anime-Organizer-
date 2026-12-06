@@ -12,6 +12,7 @@ object TrackedTags {
     val all: List<String> = buildList {
         AnimeCharacter.entries.forEach { c ->
             add(c.tag)
+            c.variants.forEach { add(it.tag) }
             addAll(c.traits.colors)
             addAll(c.traits.styles)
             addAll(c.traits.extras)
@@ -24,6 +25,27 @@ object TrackedTags {
 
     /** Si cambia la lista, la memoria de escaneo deja de ser válida. */
     val signature: String = all.joinToString(",")
+
+    /**
+     * Etiquetas que indican que en la imagen puede haber un personaje: la del personaje, su color
+     * de pelo y su peinado. Si una versión nueva agrega etiquetas, solo se vuelven a analizar las
+     * imágenes con alguno de estos indicios; las demás no tienen nada que ganar.
+     */
+    private val hints: List<String> = AnimeCharacter.entries.flatMap { c ->
+        listOf(c.tag) + c.traits.colors + c.traits.styles
+    }.distinct()
+
+    /** Desde esta probabilidad un indicio justifica volver a analizar la imagen. */
+    const val RECHECK_HINT = 0.2f
+
+    /**
+     * [value] devuelve la probabilidad guardada de una etiqueta, o null si no se midió.
+     * Sin ningún indicio medido, se vuelve a analizar por las dudas.
+     */
+    fun worthRecheck(value: (String) -> Float?): Boolean {
+        val measured = hints.mapNotNull(value)
+        return measured.isEmpty() || measured.any { it >= RECHECK_HINT }
+    }
 }
 
 /**
@@ -40,19 +62,25 @@ object EvidenceEngine {
     const val SURE_SCORE = 0.85f
     /** Las dudosas son las que llegan a esta fracción del umbral. */
     const val DOUBTFUL_FRACTION = 0.6f
+    /** Desde esta probabilidad se muestra qué versión del personaje es (Snow Miku…). */
+    const val VARIANT_LABEL = 0.35f
 
     private fun p(tags: FloatArray, tag: String) = tags[TrackedTags.indexOf(tag)]
 
     fun evaluate(tags: FloatArray, character: AnimeCharacter, useTraits: Boolean): Evidence {
-        val direct = p(tags, character.tag)
-        if (!useTraits) return Evidence(direct, viaTraits = false)
+        // La etiqueta de una versión (Snow Miku, Sakura Miku…) cuenta como la del personaje.
+        val strongest = character.variants.maxByOrNull { p(tags, it.tag) }
+        val variantScore = strongest?.let { p(tags, it.tag) } ?: 0f
+        val variant = strongest?.takeIf { variantScore >= VARIANT_LABEL }
+        val direct = max(p(tags, character.tag), variantScore)
+        if (!useTraits) return Evidence(direct, viaTraits = false, variant)
         val rule = character.traits
         val color = rule.colors.maxOf { p(tags, it) }
         val style = rule.styles.maxOf { p(tags, it) }
         // Promedio de los 3 detalles más fuertes: no exige que estén todos.
         val extras = rule.extras.map { p(tags, it) }.sortedDescending().take(3).average().toFloat()
         val traits = (sqrt(color * style) * (0.7f + 0.3f * extras)).coerceAtMost(TRAIT_CAP)
-        return if (traits > direct) Evidence(traits, viaTraits = true) else Evidence(direct, viaTraits = false)
+        return if (traits > direct) Evidence(traits, viaTraits = true, variant) else Evidence(direct, viaTraits = false, variant)
     }
 
     fun evaluateAll(tags: FloatArray, useTraits: Boolean): Array<Evidence> =

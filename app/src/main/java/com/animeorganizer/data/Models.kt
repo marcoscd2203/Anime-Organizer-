@@ -18,16 +18,31 @@ class TraitRule(
     val description: String,
 )
 
+/**
+ * Versión del personaje que el modelo reconoce con su propia etiqueta (Snow Miku, Sakura Miku…).
+ * En esas imágenes la etiqueta principal a veces sale baja: la de la versión cuenta igual.
+ */
+class Variant(val tag: String, val name: String)
+
 /** Personajes que la app sabe reconocer. `tag` es la etiqueta del modelo WD. */
 enum class AnimeCharacter(
     val tag: String,
     val displayName: String,
     val shortName: String,
     val traits: TraitRule,
+    val variants: List<Variant> = emptyList(),
 ) {
     MIKU(
         "hatsune_miku", "Hatsune Miku", "Miku",
-        TraitRule(
+        variants = listOf(
+            Variant("yuki_miku", "Snow Miku"),
+            Variant("sakura_miku", "Sakura Miku"),
+            Variant("hatsune_miku_(append)", "Miku Append"),
+            Variant("magical_mirai_miku", "Magical Mirai"),
+            Variant("racing_miku", "Racing Miku"),
+            Variant("chibi_miku", "Chibi Miku"),
+        ),
+        traits = TraitRule(
             colors = listOf("aqua_hair"),
             styles = listOf("twintails"),
             extras = listOf(
@@ -39,7 +54,7 @@ enum class AnimeCharacter(
     ),
     TETO(
         "kasane_teto", "Kasane Teto", "Teto",
-        TraitRule(
+        traits = TraitRule(
             colors = listOf("red_hair"),
             styles = listOf("twin_drills", "drill_hair"),
             extras = listOf("red_eyes", "ahoge", "detached_sleeves", "medium_hair"),
@@ -88,8 +103,11 @@ enum class Confidence(val title: String, val description: String) {
     DOUBTFUL("Dudosas", "Quedaron cerca del umbral. Revisalas: no se marcan solas."),
 }
 
-/** Puntuación final de un personaje y si se obtuvo por sus rasgos. */
-class Evidence(val score: Float, val viaTraits: Boolean)
+/**
+ * Puntuación final de un personaje y si se obtuvo por sus rasgos.
+ * [variant]: versión del personaje que el modelo reconoció en la imagen, si hay una.
+ */
+class Evidence(val score: Float, val viaTraits: Boolean, val variant: Variant? = null)
 
 enum class DuplicateKind { NONE, EXACT, SIMILAR }
 

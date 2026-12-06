@@ -128,6 +128,10 @@ fun ImageViewer(
                     if (byTraits.isNotEmpty()) {
                         Hint("≈ Reconocida por rasgos: " + byTraits.joinToString(" / ") { it.traits.description } + ".")
                     }
+                    val variants = variantNames(c)
+                    if (variants.isNotEmpty()) {
+                        Hint("Versión: " + variants.joinToString(" / ") + ".")
+                    }
                     if (c.duplicate != DuplicateKind.NONE && c.duplicateOf != null) {
                         Hint(
                             (if (c.duplicate == DuplicateKind.EXACT) "Copia exacta de " else "Casi igual a ") + c.duplicateOf,

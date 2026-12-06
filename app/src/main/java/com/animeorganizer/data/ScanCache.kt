@@ -120,7 +120,8 @@ class ScanCache(context: Context) {
         // Posición de cada etiqueta guardada en la lista actual (-1 si ya no se usa).
         val position = TrackedTags.all.withIndex().associate { it.value to it.index }
         val target = IntArray(names.size) { position[names[it]] ?: -1 }
-        val missing = TrackedTags.all.any { it !in names }
+        val stored = names.toHashSet()
+        val missing = TrackedTags.all.any { it !in stored }
         val count = TrackedTags.all.size
         repeat(input.readInt()) {
             val key = input.readUTF()
@@ -133,8 +134,13 @@ class ScanCache(context: Context) {
             val crops = input.readBoolean()
             val dHash = input.readLong()
             val sha = input.readUTF().ifEmpty { null }
-            // Con etiquetas nuevas que la imagen no tiene medidas, se la vuelve a analizar.
-            map[key] = Entry(tags, if (missing && frames > 0) 0 else frames, crops && !missing, dHash, sha)
+            // Con etiquetas nuevas que la imagen no tiene medidas, se la vuelve a analizar, pero
+            // solo si ya mostraba algún indicio de un personaje: así una actualización que agrega
+            // etiquetas no obliga a repasar toda la galería.
+            val recheck = missing && frames > 0 && TrackedTags.worthRecheck { tag ->
+                position[tag]?.takeIf { tag in stored }?.let { tags[it] }
+            }
+            map[key] = Entry(tags, if (recheck) 0 else frames, crops && !recheck, dHash, sha)
         }
     }
 
