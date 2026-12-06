@@ -76,8 +76,9 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
   tarea en segundo plano que Android corta a los ~10 minutos, y por eso nunca terminaba.
 - En Ajustes → Actualizaciones, "Cancelar descarga" la detiene y borra lo bajado. La actualización
   automática no vuelve a bajar esa versión: solo con "Buscar ahora" o cuando salga una más nueva.
-- Android pide permitir "instalar apps desconocidas" la primera vez. Desde Android 12, una vez que
-  la app se actualizó a sí misma, las siguientes se instalan sin preguntar.
+- Android pide permitir "instalar apps desconocidas" la primera vez. La instalación es la normal de
+  Android: con la versión descargada y verificada se abre su pantalla "¿Querés actualizar esta app?"
+  (o se toca la notificación, o **Instalar versión X** en Ajustes) y se confirma con Actualizar.
 - Solo funciona con la firma fija (secretos `SIGNING_KEYSTORE_B64` y `SIGNING_PASSWORD`): las
   versiones con firma temporal se publican como "de prueba" y el actualizador las ignora.
 

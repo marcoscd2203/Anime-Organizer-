@@ -244,6 +244,13 @@ private fun UpdatesCard() {
                     android.text.format.DateUtils.getRelativeTimeSpanString(u.lastCheck),
             )
         }
+        u.ready?.let { version ->
+            androidx.compose.material3.Button(
+                onClick = { updater.installReady() },
+                enabled = canInstall,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Instalar versión $version") }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = updater::checkNow, enabled = !u.busy && !u.downloading) {
                 Text(if (u.busy) "Buscando…" else "Buscar ahora")
@@ -253,8 +260,8 @@ private fun UpdatesCard() {
             }
         }
         Hint(
-            "Solo instala versiones firmadas con la misma clave que esta. La primera vez Android puede pedir " +
-                "confirmación; desde Android 12, después se actualiza sin preguntar.",
+            "Solo instala versiones firmadas con la misma clave que esta. La instalación es la normal de " +
+                "Android: se abre su pantalla de \"¿Querés actualizar esta app?\" y hay que tocar Actualizar.",
         )
     }
 }
