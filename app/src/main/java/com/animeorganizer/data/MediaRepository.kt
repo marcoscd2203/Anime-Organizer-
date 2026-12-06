@@ -5,6 +5,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 
 object MediaRepository {
@@ -91,6 +92,13 @@ object MediaRepository {
     }
 
     /** Envía a la papelera del sistema (recuperable unos 30 días). */
+    /**
+     * Android 12+: con "Gestión de contenido multimedia" activada, los pedidos de mover y de
+     * papelera se aprueban solos, sin mostrar el aviso de confirmación.
+     */
+    fun canManageMedia(context: Context): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && MediaStore.canManageMedia(context)
+
     fun trashRequest(context: Context, uris: List<Uri>) =
         MediaStore.createTrashRequest(context.contentResolver, uris, true)
 

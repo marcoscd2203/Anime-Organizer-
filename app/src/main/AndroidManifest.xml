@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Lectura de imágenes. No se pide permiso de Internet: todo es local. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -7,6 +8,12 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+
+    <!-- "Gestión de contenido multimedia" (Android 12+): si el usuario la activa, Android deja
+         mover y mandar a la papelera sin pedir confirmación cada vez. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_MEDIA"
+        tools:ignore="ProtectedPermissions" />
 
     <!-- Búsqueda en segundo plano con el teléfono bloqueado. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

@@ -169,8 +169,12 @@ private fun SelectionDetails(state: UiState, onMove: () -> Unit) {
             Text("Mover ${selected.size.grouped()} imágenes", style = MaterialTheme.typography.titleMedium)
         }
         if (state.moving) LinearProgressIndicator(Modifier.fillMaxWidth())
+        val canManage = rememberCanManageMedia()
+        MediaAccessBanner(canManage)
         Hint(
-            if (selected.size > SystemBatches.SIZE) {
+            if (canManage) {
+                "Android permite mover sin pedir confirmación (gestión de contenido multimedia activada)."
+            } else if (selected.size > SystemBatches.SIZE) {
                 "Android te va a pedir confirmación antes de mover, de a ${SystemBatches.SIZE} imágenes: " +
                     "aceptá cada aviso y se mueven todas juntas al final."
             } else {
