@@ -23,7 +23,10 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
   se ordenan por coincidencia y se pueden mover a `<carpeta principal>/<carpeta>`.
 - **Búsqueda más precisa (1.17):** al buscar un personaje, primero salen las imágenes donde la IA lo
   reconoce y después las parecidas por rasgos (marcadas con ≈). Los rasgos solos tienen que coincidir mucho,
-  y si la IA ve con seguridad a otro personaje, esa imagen no aparece como parecida.
+  y si la IA ve con seguridad a otro personaje, esa imagen no aparece como parecida. En imágenes con
+  varias chicas los rasgos no cuentan (ni en el buscador ni en el escaneo de Miku y Teto): el pelo de
+  una y el peinado de otra ya no se confunden con un personaje. La primera búsqueda de la 1.17 vuelve a
+  analizar las imágenes que tenían algún indicio de Miku o Teto.
 - **Búsquedas recientes (1.16):** con el buscador vacío aparecen las últimas 10 búsquedas; se
   repiten tocándolas, se olvidan con la X o todas con "Borrar historial". Solo se guardan en el
   teléfono.

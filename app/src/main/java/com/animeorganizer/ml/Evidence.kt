@@ -17,11 +17,15 @@ object TrackedTags {
             addAll(c.traits.styles)
             addAll(c.traits.extras)
         }
+        add(GROUP)
     }.distinct()
 
     private val index: Map<String, Int> = all.withIndex().associate { it.value to it.index }
 
     fun indexOf(tag: String): Int = index.getValue(tag)
+
+    /** Hay varias chicas en la imagen: los rasgos pueden ser de personas distintas. */
+    const val GROUP = "multiple_girls"
 
     /** Si cambia la lista, la memoria de escaneo deja de ser válida. */
     val signature: String = all.joinToString(",")
@@ -79,9 +83,21 @@ object EvidenceEngine {
         val style = rule.styles.maxOf { p(tags, it) }
         // Promedio de los 3 detalles más fuertes: no exige que estén todos.
         val extras = rule.extras.map { p(tags, it) }.sortedDescending().take(3).average().toFloat()
-        val traits = (sqrt(color * style) * (0.7f + 0.3f * extras)).coerceAtMost(TRAIT_CAP)
+        // En una imagen de grupo el color de pelo puede ser de una chica y el peinado de otra
+        // (Roselia: pelo turquesa de una y coletas en tirabuzón de otra no es Miku ni Teto).
+        val traits = (sqrt(color * style) * (0.7f + 0.3f * extras)).coerceAtMost(TRAIT_CAP) *
+            soloFactor(p(tags, TrackedTags.GROUP))
         return if (traits > direct) Evidence(traits, viaTraits = true, variant) else Evidence(direct, viaTraits = false, variant)
     }
+
+    /** 1 si hay una sola persona; baja hasta 0 cuando la IA está segura de que hay varias. */
+    fun soloFactor(group: Float): Float =
+        (1f - (group - GROUP_FROM) / (GROUP_TO - GROUP_FROM)).coerceIn(0f, 1f)
+
+    /** Desde esta probabilidad de "varias chicas" los rasgos empiezan a contar menos… */
+    private const val GROUP_FROM = 0.3f
+    /** …y desde esta ya no cuentan. */
+    private const val GROUP_TO = 0.7f
 
     fun evaluateAll(tags: FloatArray, useTraits: Boolean): Array<Evidence> =
         Array(AnimeCharacter.entries.size) { evaluate(tags, AnimeCharacter.entries[it], useTraits) }
