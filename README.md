@@ -18,8 +18,10 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
   ntfy.sh y la app abierta la busca en el momento. Con la app cerrada sigue revisando sola cada 15 minutos
   y, al abrirla, detecta las versiones publicadas en las últimas 12 horas.
 - **Eliminar o subir a la nube (1.18):** en los resultados del buscador se marcan imágenes y se pueden
-  mandar a la papelera de Android o subir a la nube con las apps instaladas (Google Drive, Google Fotos,
-  OneDrive, Mega…), hasta 500 por vez.
+  mandar a la papelera de Android o subir a la nube. Google Drive, Google Fotos y OneDrive suben directo
+  desde la app (la primera vez piden permiso a la cuenta) a «Anime Organizer/<búsqueda>» o al álbum
+  «Anime Organizer - <búsqueda>», con barra de progreso y botón para cancelar. "Otra app (Compartir)" usa
+  las apps instaladas (Mega, Dropbox…), hasta 500 por vez.
 - **Buscar y organizar (1.18):** no hace falta preparar nada antes. Se escribe el personaje, la app
   trae sus datos de internet y, si hay imágenes que la IA todavía no miró, las analiza sola en segundo
   plano; los resultados aparecen a medida que avanza. Al terminar, "Organizar en carpeta nueva" marca

@@ -96,6 +96,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.animeorganizer.AnimeOrganizerApp
 import com.animeorganizer.ModelStatus
+import com.animeorganizer.cloud.CloudDest
+import com.animeorganizer.cloud.GoogleAuth
+import com.animeorganizer.cloud.OneDriveAuth
 import com.animeorganizer.data.MediaImage
 import com.animeorganizer.data.MediaRepository
 import com.animeorganizer.data.SystemBatches
@@ -114,6 +117,7 @@ private val EXAMPLES = listOf(
 @Composable
 fun SearchScreen(onClose: () -> Unit) {
     val context = LocalContext.current
+    val activity = context.findActivity()
     val app = context.applicationContext as AnimeOrganizerApp
     val search = app.search
     val organizer = app.organizer
@@ -213,7 +217,59 @@ fun SearchScreen(onClose: () -> Unit) {
         pending = null to b
         launcher.launch(requestFor(b, trash = true))
     }
-    // Subir a la nube: Android ofrece las apps instaladas (Google Drive, Google Fotos, OneDrive…).
+    // Subida directa: Google pide permiso con su propia pantalla la primera vez.
+    var askCloud by remember { mutableStateOf(false) }
+    var googleFor by remember { mutableStateOf<Pair<CloudDest, List<MediaImage>>?>(null) }
+    fun googleUpload(dest: CloudDest, images: List<MediaImage>, token: String) {
+        search.upload(dest, images) { token }
+        selected = emptySet()
+    }
+    val googleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        val (dest, images) = googleFor ?: return@rememberLauncherForActivityResult
+        googleFor = null
+        val token = activity?.let { a -> runCatching { GoogleAuth.fromIntent(a, res.data).accessToken }.getOrNull() }
+        if (res.resultCode != Activity.RESULT_OK || token == null) {
+            organizer.showMessage("No se dio permiso para ${dest.label}.")
+        } else {
+            googleUpload(dest, images, token)
+        }
+    }
+    fun uploadTo(dest: CloudDest) {
+        val images = search.imagesFor(selected)
+        if (images.isEmpty()) return
+        val a = activity ?: return
+        when (dest) {
+            CloudDest.ONEDRIVE -> {
+                if (!OneDriveAuth.configured) {
+                    organizer.showMessage("OneDrive todavía no está configurado en esta versión.")
+                } else if (search.uploadOneDrive(images)) {
+                    selected = emptySet()
+                } else {
+                    runCatching { context.startActivity(OneDriveAuth.loginIntent(context)) }
+                        .onSuccess { selected = emptySet() }
+                        .onFailure { organizer.showMessage("No hay navegador para iniciar sesión en Microsoft.") }
+                }
+            }
+            else -> GoogleAuth.request(a, dest)
+                .addOnSuccessListener { r ->
+                    val pi = r.pendingIntent
+                    val token = r.accessToken
+                    if (r.hasResolution() && pi != null) {
+                        googleFor = dest to images
+                        googleLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                    } else if (token != null) {
+                        googleUpload(dest, images, token)
+                    } else {
+                        organizer.showMessage("Google no dio permiso para ${dest.label}.")
+                    }
+                }
+                .addOnFailureListener { e ->
+                    organizer.showMessage("No se pudo conectar con Google: ${e.message}")
+                }
+        }
+    }
+
+    // Otra nube: Android ofrece las apps instaladas (Dropbox, MEGA, Terabox…).
     fun shareToCloud() {
         val uris = search.imagesFor(selected).map { it.uri }
         if (uris.isEmpty()) return
@@ -276,6 +332,37 @@ fun SearchScreen(onClose: () -> Unit) {
                 ) { Text("Mover") }
             },
             dismissButton = { TextButton(onClick = { askFolder = false }) { Text("Cancelar") } },
+        )
+    }
+
+    if (askCloud) {
+        AlertDialog(
+            onDismissRequest = { askCloud = false },
+            icon = { Icon(Icons.Outlined.CloudUpload, null) },
+            title = { Text("Subir ${selected.size.grouped()} imágenes") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Hint("Quedan en «Anime Organizer/${search.suggestedFolder().ifEmpty { "Búsqueda" }}».")
+                    CloudDest.entries.forEach { dest ->
+                        TextButton(
+                            onClick = {
+                                askCloud = false
+                                uploadTo(dest)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(dest.label, modifier = Modifier.fillMaxWidth()) }
+                    }
+                    TextButton(
+                        onClick = {
+                            askCloud = false
+                            shareToCloud()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Otra app (Compartir)", modifier = Modifier.fillMaxWidth()) }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { askCloud = false }) { Text("Cancelar") } },
         )
     }
 
@@ -393,7 +480,7 @@ fun SearchScreen(onClose: () -> Unit) {
                             IconButton(onClick = { askTrash = true }) {
                                 Icon(Icons.Outlined.Delete, contentDescription = "Eliminar")
                             }
-                            IconButton(onClick = ::shareToCloud) {
+                            IconButton(onClick = { askCloud = true }, enabled = state.upload == null) {
                                 Icon(Icons.Outlined.CloudUpload, contentDescription = "Subir a la nube")
                             }
                             Button(
@@ -461,6 +548,22 @@ fun SearchScreen(onClose: () -> Unit) {
                     if (state.chips.isNotEmpty()) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             state.chips.forEachIndexed { i, chip -> TermChip(chip) { search.removeChip(i) } }
+                        }
+                    }
+                    state.upload?.let { u ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LinearProgressIndicator(
+                                progress = { if (u.total == 0) 0f else u.done.toFloat() / u.total },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "Subiendo a ${u.dest.label}: ${u.done.grouped()} de ${u.total.grouped()}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = search::cancelUpload) { Text("Cancelar") }
+                            }
                         }
                     }
                     IndexStatus(

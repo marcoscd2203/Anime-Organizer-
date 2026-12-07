@@ -86,6 +86,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    // Permiso de Google (Drive y Fotos) con la cuenta del teléfono, para subir sin el menú "Compartir".
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
 
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
 }

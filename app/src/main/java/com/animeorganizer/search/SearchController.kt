@@ -3,6 +3,9 @@ package com.animeorganizer.search
 import android.app.Application
 import android.net.Uri
 import com.animeorganizer.ModelStatus
+import com.animeorganizer.cloud.CloudDest
+import com.animeorganizer.cloud.CloudUploader
+import com.animeorganizer.cloud.OneDriveAuth
 import com.animeorganizer.Organizer
 import com.animeorganizer.data.MediaImage
 import com.animeorganizer.data.MediaRepository
@@ -82,7 +85,11 @@ class SearchController(private val app: Application, private val organizer: Orga
         val analyzing: Boolean = false,
         /** Colores de pelo del filtro ("turquesa"): solo se analizan imágenes con esos colores. */
         val filterColors: List<String> = emptyList(),
+        /** Subida directa a la nube en curso. */
+        val upload: Upload? = null,
     )
+
+    data class Upload(val dest: CloudDest, val done: Int, val total: Int)
 
     private val history = app.getSharedPreferences("search_history", android.content.Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(State(recent = loadRecent()))
@@ -98,8 +105,20 @@ class SearchController(private val app: Application, private val organizer: Orga
     private var analyzedFor: String? = null
     /** Filtro de color de la búsqueda actual (null: se analiza todo). */
     private var filter: ColorFilter? = null
+    private var uploadJob: Job? = null
+    /** Lo que se iba a subir a OneDrive mientras se iniciaba sesión. */
+    private var waitingOneDrive: List<MediaImage>? = null
 
     init {
+        // Volvió el inicio de sesión de Microsoft: se sube lo que estaba esperando.
+        scope.launch {
+            OneDriveAuth.logins.collect { ok ->
+                val images = waitingOneDrive ?: return@collect
+                waitingOneDrive = null
+                if (ok) upload(CloudDest.ONEDRIVE, images) { OneDriveAuth.accessToken(app) }
+                else _state.update { it.copy(message = "No se pudo iniciar sesión en OneDrive.") }
+            }
+        }
         // Cuando el índice suma imágenes (se está preparando el buscador), se recalcula.
         scope.launch {
             organizer.state.map { it.indexVersion }.distinctUntilChanged().collect {
@@ -412,6 +431,54 @@ class SearchController(private val app: Application, private val organizer: Orga
             }
             rescore(refreshGallery = true)
         }
+    }
+
+    // ---------- Nube ----------
+
+    /** OneDrive: si falta iniciar sesión, la pantalla abre la página de Microsoft y esto queda esperando. */
+    fun uploadOneDrive(images: List<MediaImage>): Boolean {
+        if (!OneDriveAuth.signedIn(app)) {
+            waitingOneDrive = images
+            return false
+        }
+        upload(CloudDest.ONEDRIVE, images) { OneDriveAuth.accessToken(app) }
+        return true
+    }
+
+    /** Sube a la nube, a una carpeta (o álbum) con el nombre de la búsqueda. */
+    fun upload(dest: CloudDest, images: List<MediaImage>, token: suspend () -> String?) {
+        if (images.isEmpty() || uploadJob?.isActive == true) return
+        val folder = suggestedFolder().ifEmpty { "Búsqueda" }
+        _state.update { it.copy(upload = Upload(dest, 0, images.size)) }
+        uploadJob = scope.launch {
+            try {
+                val r = CloudUploader(app).upload(dest, images, folder, token) { n ->
+                    _state.update { it.copy(upload = Upload(dest, n, images.size)) }
+                }
+                val where = if (dest == CloudDest.PHOTOS) "el álbum «Anime Organizer - $folder»" else "Anime Organizer/$folder"
+                _state.update {
+                    it.copy(
+                        message = when {
+                            r.uploaded == 0 -> "No se pudo subir a ${dest.label}" + (r.error?.let { e -> ": $e" } ?: ".")
+                            r.failed == 0 -> "${r.uploaded} imágenes subidas a ${dest.label}, en $where."
+                            else -> "${r.uploaded} imágenes subidas a ${dest.label} (${r.failed} fallaron" +
+                                (r.error?.let { e -> ": $e" } ?: "") + ")."
+                        },
+                    )
+                }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(message = "Subida cancelada.") }
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(message = "No se pudo subir a ${dest.label}: ${e.message}") }
+            } finally {
+                _state.update { it.copy(upload = null) }
+            }
+        }
+    }
+
+    fun cancelUpload() {
+        uploadJob?.cancel()
     }
 
     /** Android ya las mandó a la papelera: se quitan de los resultados. */
