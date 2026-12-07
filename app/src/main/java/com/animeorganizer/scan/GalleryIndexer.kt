@@ -80,7 +80,7 @@ class GalleryIndexer(
                 val rate = if (seconds > 2f && done > 0) done / seconds else null
                 onProgress(
                     ScanProgress(
-                        phase = "Preparando el buscador",
+                        phase = "Analizando imágenes para el buscador",
                         done = done,
                         total = total,
                         etaSeconds = rate?.let { ((total - done) / it).toLong() },

@@ -278,7 +278,37 @@ fun SearchScreen(onClose: () -> Unit) {
         },
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (selected.isNotEmpty() || state.moving) {
+            val canOrganize = !results.isNullOrEmpty() && selected.isEmpty() && !state.moving && !state.busy
+            if (canOrganize) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shadowElevation = 12.dp,
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        // Se marcan las que la IA reconoce; las parecidas (≈) se agregan a mano.
+                        val sure = results.orEmpty().filter { !it.approx }.ifEmpty { results.orEmpty() }
+                        Button(
+                            onClick = {
+                                selected = sure.mapTo(HashSet()) { it.image.uri }
+                                folder = search.suggestedFolder()
+                                askFolder = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Filled.CreateNewFolder, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Organizar ${sure.size.grouped()} en carpeta nueva")
+                        }
+                        if (state.analyzing || org.indexing) {
+                            Hint("Todavía se están analizando imágenes: pueden aparecer más.")
+                        }
+                    }
+                }
+            } else if (selected.isNotEmpty() || state.moving) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     shadowElevation = 12.dp,
@@ -362,10 +392,10 @@ fun SearchScreen(onClose: () -> Unit) {
                         }
                     }
                     IndexStatus(
+                        searching = results != null,
                         indexing = org.indexing,
                         progress = org.indexProgress,
                         pending = state.pending,
-                        indexed = org.indexedCount,
                         modelReady = org.model is ModelStatus.Ready,
                         scanning = org.scanning,
                         onStart = organizer::startIndexing,
@@ -392,8 +422,10 @@ fun SearchScreen(onClose: () -> Unit) {
                     Box(Modifier.height(320.dp)) {
                         EmptyState(
                             "Sin resultados",
-                            if (org.indexedCount == 0) {
-                                "Primero hay que preparar el buscador: la IA analiza cada imagen una sola vez."
+                            if (org.indexing || state.analyzing) {
+                                "La IA está mirando tus imágenes; los resultados aparecen a medida que avanza."
+                            } else if (state.pending > 0) {
+                                "Quedan imágenes sin analizar: tocá «Seguir analizando»."
                             } else {
                                 "Probá con menos condiciones o con otras palabras. Tocá una ficha para quitarla."
                             },
@@ -469,24 +501,24 @@ private fun TermChip(chip: SearchController.Chip, onRemove: () -> Unit) {
 
 @Composable
 private fun IndexStatus(
+    searching: Boolean,
     indexing: Boolean,
     progress: com.animeorganizer.data.ScanProgress?,
     pending: Int,
-    indexed: Int,
     modelReady: Boolean,
     scanning: Boolean,
     onStart: () -> Unit,
     onCancel: () -> Unit,
 ) {
     when {
-        indexing -> SectionCard(title = "Preparando el buscador", icon = Icons.Outlined.TravelExplore) {
+        indexing -> SectionCard(title = "Analizando tus imágenes", icon = Icons.Outlined.TravelExplore) {
             val p = progress
             if (p != null && p.total > 0) {
                 LinearProgressIndicator(progress = { p.done.toFloat() / p.total }, modifier = Modifier.fillMaxWidth())
                 Hint(
                     "${p.done.grouped()} de ${p.total.grouped()} imágenes" +
                         (p.etaSeconds?.let { " · faltan ~${formatDuration(it)}" } ?: "") +
-                        ". Los resultados aparecen a medida que avanza.",
+                        if (searching) ". Los resultados aparecen a medida que avanza." else ".",
                 )
             } else {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -496,16 +528,19 @@ private fun IndexStatus(
         }
         pending > 0 -> Banner(
             icon = Icons.Outlined.Info,
-            text = (if (indexed == 0) "Para buscar, la IA tiene que mirar cada imagen una vez " else "Hay imágenes nuevas sin analizar ") +
-                "(${pending.grouped()}). Se hace en segundo plano y queda guardado.",
+            text = if (searching) {
+                "Faltan ${pending.grouped()} imágenes por analizar para esta búsqueda. Se hace en segundo plano y queda guardado."
+            } else {
+                "Hay ${pending.grouped()} imágenes sin analizar. Se analizan solas al buscar, o podés adelantarlo ahora."
+            },
             action = {
                 Button(onClick = onStart, enabled = modelReady && !scanning) {
                     Text(
                         when {
                             !modelReady -> "Cargando la IA…"
                             scanning -> "Esperá a que termine la búsqueda de Miku y Teto"
-                            indexed == 0 -> "Preparar el buscador"
-                            else -> "Analizar ${pending.grouped()} nuevas"
+                            searching -> "Seguir analizando"
+                            else -> "Analizar ahora"
                         },
                     )
                 }

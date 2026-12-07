@@ -2,6 +2,7 @@ package com.animeorganizer.search
 
 import android.app.Application
 import android.net.Uri
+import com.animeorganizer.ModelStatus
 import com.animeorganizer.Organizer
 import com.animeorganizer.data.MediaImage
 import com.animeorganizer.data.MediaRepository
@@ -30,9 +31,12 @@ import kotlin.math.ln
 import kotlin.math.max
 
 /**
- * El buscador: entiende la consulta ([QueryResolver]) y la compara con el índice de etiquetas
- * de la galería ([TagIndex]). Buscar no usa la IA, así que es instantáneo aunque haya miles de
- * imágenes; la IA solo se usa una vez por imagen, al preparar el buscador.
+ * El buscador: entiende la consulta ([QueryResolver], con los datos de internet del personaje)
+ * y la compara con el índice de etiquetas de la galería ([TagIndex]).
+ *
+ * No hace falta preparar nada antes: al buscar, si hay imágenes que la IA todavía no miró, se
+ * analizan solas en segundo plano y los resultados aparecen a medida que avanza. Cada imagen se
+ * analiza una sola vez; las búsquedas siguientes sobre lo ya analizado son instantáneas.
  */
 class SearchController(private val app: Application, private val organizer: Organizer) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -73,6 +77,8 @@ class SearchController(private val app: Application, private val organizer: Orga
         val message: String? = null,
         /** Últimas búsquedas, la más nueva primero. */
         val recent: List<String> = emptyList(),
+        /** La IA está analizando imágenes para esta búsqueda. */
+        val analyzing: Boolean = false,
     )
 
     private val history = app.getSharedPreferences("search_history", android.content.Context.MODE_PRIVATE)
@@ -85,6 +91,8 @@ class SearchController(private val app: Application, private val organizer: Orga
     private var galleryAt = 0L
     /** Una puntuación a la vez: la última pedida es la que queda en pantalla. */
     private val scoring = Mutex()
+    /** Búsqueda que ya puso a analizar la galería (para no reanudar si se pausa a mano). */
+    private var analyzedFor: String? = null
 
     init {
         // Cuando el índice suma imágenes (se está preparando el buscador), se recalcula.
@@ -93,10 +101,51 @@ class SearchController(private val app: Application, private val organizer: Orga
                 if (terms.isNotEmpty() || _state.value.results == null) rescore(refreshGallery = false)
             }
         }
+        // Si la IA todavía cargaba o estaba la búsqueda de Miku y Teto, se analiza cuando se libere.
+        scope.launch {
+            organizer.state.map { Triple(it.model is ModelStatus.Ready, it.scanning, it.indexing) }
+                .distinctUntilChanged()
+                .collect { (_, _, indexing) ->
+                    val was = _state.value.analyzing
+                    _state.update { it.copy(analyzing = indexing && analyzedFor != null) }
+                    if (was && !indexing) finishedAnalyzing() else maybeAnalyze()
+                }
+        }
+    }
+
+    /** Analiza las imágenes que faltan para la búsqueda actual (una vez por búsqueda). */
+    private fun maybeAnalyze() {
+        val s = _state.value
+        if (terms.none { it.kind != Term.Kind.UNKNOWN && !it.exclude }) return
+        if (s.pending == 0 || analyzedFor == s.query) return
+        val o = organizer.state.value
+        if (o.indexing || o.scanning || o.model !is ModelStatus.Ready) return
+        analyzedFor = s.query
+        _state.update { it.copy(analyzing = true) }
+        organizer.startIndexing(quiet = true)
+    }
+
+    private fun finishedAnalyzing() {
+        scope.launch {
+            rescore(refreshGallery = false)
+            val s = _state.value
+            val hits = s.results ?: return@launch
+            if (s.pending > 0 || analyzedFor != s.query) return@launch
+            _state.update {
+                it.copy(
+                    message = if (hits.isEmpty()) {
+                        "Análisis terminado: no se encontró «${s.query}» en la galería."
+                    } else {
+                        "Análisis terminado: ${hits.size} imágenes de «${s.query}». Tocá «Organizar» para moverlas a una carpeta nueva."
+                    },
+                )
+            }
+        }
     }
 
     fun search(query: String) {
         val q = query.trim()
+        analyzedFor = null
         _state.update { it.copy(query = q) }
         searchJob?.cancel()
         if (q.isEmpty()) {
@@ -112,6 +161,7 @@ class SearchController(private val app: Application, private val organizer: Orga
                 _state.update { it.copy(chips = terms.map(::chipOf), status = "Buscando en la galería…") }
                 if (terms.any { it.kind != Term.Kind.UNKNOWN }) addRecent(q)
                 rescore(refreshGallery = true)
+                maybeAnalyze()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

@@ -255,7 +255,7 @@ class Organizer(private val app: Application) {
     fun startScan() {
         val t = tagger ?: return showMessage("El reconocimiento todavía no está listo.")
         if (scanJob?.isActive == true) return
-        if (indexJob?.isActive == true) return showMessage("Esperá a que termine de preparar el buscador (o cancelalo).")
+        if (indexJob?.isActive == true) return showMessage("Esperá a que termine el análisis del buscador (o pausalo).")
         val settings = _state.value.settings
         if (settings.enabled.isEmpty()) return showMessage("Activá al menos un personaje en Configurar.")
 
@@ -329,7 +329,7 @@ class Organizer(private val app: Application) {
      * Analiza con la IA las imágenes que todavía no están en el índice del buscador
      * (todas las carpetas incluidas en Configurar, y la de Miku y Teto).
      */
-    fun startIndexing() {
+    fun startIndexing(quiet: Boolean = false) {
         val t = tagger ?: return showMessage("El reconocimiento todavía no está listo.")
         if (indexJob?.isActive == true) return
         if (scanJob?.isActive == true) return showMessage("Esperá a que termine la búsqueda de Miku y Teto.")
@@ -351,13 +351,15 @@ class Organizer(private val app: Application) {
                         publishIndex()
                     },
                 )
-                showMessage(
-                    if (added == 0) "El buscador ya estaba al día." else "Buscador listo: ${added.grouped()} imágenes nuevas analizadas.",
-                )
+                if (!quiet) {
+                    showMessage(
+                        if (added == 0) "El buscador ya estaba al día." else "Buscador listo: ${added.grouped()} imágenes nuevas analizadas.",
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                showMessage("Error al preparar el buscador: ${e.message}")
+                showMessage("Error al analizar imágenes para el buscador: ${e.message}")
             } finally {
                 withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { index.save() }
                 publishIndex()

@@ -524,8 +524,8 @@ private fun SearchCard(state: UiState, onSearch: () -> Unit) {
         icon = Icons.Outlined.TravelExplore,
         subtitle = when {
             state.indexing -> state.indexProgress?.let { p ->
-                if (p.total > 0) "Preparando el buscador: ${p.done.grouped()} de ${p.total.grouped()}" else null
-            } ?: "Preparando el buscador…"
+                if (p.total > 0) "Analizando para el buscador: ${p.done.grouped()} de ${p.total.grouped()}" else null
+            } ?: "Analizando para el buscador…"
             state.indexedCount > 0 -> "${state.indexedCount.grouped()} imágenes listas para buscar"
             else -> "Escribí un nombre o describí la imagen: las etiquetas se arman solas"
         },
