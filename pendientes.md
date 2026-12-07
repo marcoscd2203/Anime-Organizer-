@@ -10,7 +10,8 @@
 | 1.13 | Versiones de Miku (Snow, Sakura, Append, Magical Mirai, Racing, Chibi) cuentan como Miku y se muestran en Revisar; al actualizar solo se vuelven a analizar las imágenes con indicios; indicador de versión nueva y búsqueda de actualizaciones cada 30 minutos | Publicada (PR #6) |
 | 1.14 | Buscador de cualquier personaje o descripción: índice de etiquetas de la galería, consultas en español o por nombre que se convierten en etiquetas con Danbooru y traducción, mover resultados a una carpeta; elegir la carpeta principal donde quedan todas las imágenes organizadas | Publicada (PR #7) |
 | 1.15 | Android 11: mover sin avisos con "Acceso a todos los archivos"; Salir en medio de una búsqueda ya no cuenta como cierre inesperado; `AGENTS.md` queda en el repo | Publicada (PR #8) |
-| 1.16 | Búsquedas recientes en el buscador; una búsqueda nueva ya no se mezcla con la anterior si se escribe rápido (la puntuación va de a una y el indicador de "buscando" lo maneja la última); el buscador se identifica ante Danbooru con la versión real de la app | En PR |
+| 1.16 | Búsquedas recientes en el buscador; una búsqueda nueva ya no se mezcla con la anterior si se escribe rápido (la puntuación va de a una y el indicador de "buscando" lo maneja la última); el buscador se identifica ante Danbooru con la versión real de la app | Publicada (PR #9) |
+| 1.17 | Búsqueda más precisa: si la IA reconoce al personaje, eso manda; los rasgos solo cuentan si coinciden mucho y no hay otro personaje claro; primero lo reconocido y después lo aproximado (≈) | En PR |
 
 ### Detalle de la 1.12
 - **Salir** (ícono de apagado en el encabezado, `ui/AppRoot.kt`):
@@ -39,6 +40,7 @@
 - [ ] **Revisar la Papelera.** Comprobar si muestra imágenes que mandaron a la papelera otras apps; depende de lo que MediaStore deje leer.
 - [ ] **Revisar la memoria de escaneo al salir.** Probar **Salir** en medio de una búsqueda y comprobar que al volver no se pierde lo analizado ni aparece un aviso de cierre inesperado. En la 1.15, `Organizer.shutdown()` marca la búsqueda como terminada aunque el modelo no llegue a frenar en 8 s.
 - [ ] **Android 11 (1.15).** En un teléfono con Android 11, activar "Acceso a todos los archivos" desde el aviso de Organizar y comprobar que mover y deshacer ya no piden "Permitir". La papelera sigue pidiendo confirmación por bloque.
+- [ ] **Probar la 1.17:** buscar un personaje con parecidos (por ejemplo uno de pelo azul) y comprobar que arriba salen solo imágenes de ese personaje y que los ≈ van al final sin otros personajes conocidos.
 - [ ] **Probar la 1.16:** buscar dos cosas seguidas rápido y comprobar que quedan los resultados de la última; que aparezcan las búsquedas recientes con el buscador vacío y que la X y "Borrar historial" funcionen.
 - [x] **`AGENTS.md`**: ya está en el repo desde el PR #5.
 
