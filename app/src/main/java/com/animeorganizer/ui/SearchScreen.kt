@@ -515,6 +515,7 @@ private fun IndexStatus(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecentSearches(
     recent: List<String>,
