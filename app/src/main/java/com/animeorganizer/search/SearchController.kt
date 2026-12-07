@@ -6,7 +6,9 @@ import com.animeorganizer.Organizer
 import com.animeorganizer.data.MediaImage
 import com.animeorganizer.data.MediaRepository
 import com.animeorganizer.data.TagIndex
+import com.animeorganizer.ml.EvidenceEngine
 import com.animeorganizer.ml.TagVocab
+import com.animeorganizer.ml.TrackedTags
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -199,11 +201,19 @@ class SearchController(private val app: Application, private val organizer: Orga
             val hits = if (active.isEmpty()) {
                 emptyList()
             } else {
+                val vocab = TagVocab.get(app)
+                // Personajes pedidos: si aparece otro con más seguridad, es un parecido.
+                val wanted = active.filter {
+                    !it.exclude && (it.kind == Term.Kind.CHARACTER || it.kind == Term.Kind.SERIES)
+                }.flatMapTo(HashSet()) { it.tags.toList() }
+                val group = vocab.indexOf(TrackedTags.GROUP)
                 images.mapNotNull { img ->
                     val entry = index[img.cacheKey] ?: return@mapNotNull null
                     if (entry.isEmpty()) return@mapNotNull null
-                    score(active, entry)?.let { (s, approx) -> Hit(img, s, approx) }
-                }.sortedByDescending { it.score }
+                    score(active, entry, vocab, wanted, group)?.let { (s, approx) -> Hit(img, s, approx) }
+                }
+                    // Primero lo que la IA reconoce; después lo parecido por rasgos.
+                    .sortedWith(compareBy<Hit> { it.approx }.thenByDescending { it.score })
             }
             hits to pending
         }
@@ -216,20 +226,57 @@ class SearchController(private val app: Application, private val organizer: Orga
         }
     }
 
-    /** Media geométrica de las condiciones: todas tienen que cumplirse bastante. */
-    private fun score(terms: List<Term>, entry: ByteArray): Pair<Float, Boolean>? {
+    /**
+     * Media geométrica de las condiciones: todas tienen que cumplirse bastante.
+     *
+     * Para que salga sobre todo el personaje pedido:
+     * - Si la IA lo reconoce en la imagen, eso manda.
+     * - Los rasgos (pelo, ojos, ropa) son solo un respaldo para cuando la IA no lo reconoce,
+     *   y tienen que coincidir mucho: si no, aparecen personajes parecidos.
+     * - Si la IA reconoce con seguridad a OTRO personaje, los rasgos no cuentan
+     *   (es un parecido, no el pedido). Si ese otro se ve más claro que el pedido y al pedido
+     *   lo ve con poca seguridad, la imagen no sale; si lo ve bien (imagen de grupo), baja.
+     * - En imágenes con varias chicas los rasgos no cuentan: el color de pelo puede ser de una
+     *   y el peinado de otra.
+     */
+    private fun score(
+        terms: List<Term>,
+        entry: ByteArray,
+        vocab: TagVocab,
+        wanted: Set<Int>,
+        group: Int,
+    ): Pair<Float, Boolean>? {
+        val solo = if (group >= 0) EvidenceEngine.soloFactor(TagIndex.prob(entry, group)) else 1f
+        // El otro personaje más claro de la imagen (solo importa si se busca un personaje).
+        var other = 0f
+        if (wanted.isNotEmpty() || terms.any { it.kind == Term.Kind.TRAITS && !it.exclude }) {
+            var j = 0
+            while (j + 2 < entry.size) {
+                val tag = ((entry[j].toInt() and 0xFF) shl 8) or (entry[j + 1].toInt() and 0xFF)
+                val p = (entry[j + 2].toInt() and 0xFF) / 255f
+                if (p > other && tag < vocab.size && vocab.isCharacter(tag) && tag !in wanted) other = p
+                j += 3
+            }
+        }
         var logSum = 0.0
         var approx = false
         for (t in terms) {
             var direct = 0f
             for (tag in t.tags) direct = max(direct, TagIndex.prob(entry, tag))
             var s = direct
-            if (t.profile.isNotEmpty()) {
+            val character = t.kind == Term.Kind.CHARACTER || t.kind == Term.Kind.SERIES
+            if (!t.exclude && character && direct >= DIRECT_MIN && other > direct) {
+                // Hay otro personaje más claro. Si al pedido lo ve bien, es una imagen de grupo
+                // y va más abajo; si apenas lo ve, es un parecido y no sale.
+                s = if (direct >= DIRECT_SURE) direct * OTHER_PENALTY else 0f
+            }
+            if (t.profile.isNotEmpty() && (t.exclude || direct < DIRECT_MIN)) {
                 var p = 0f
                 for (j in t.profile.indices) p += t.weights[j] * TagIndex.prob(entry, t.profile[j])
-                // Si la IA conoce al personaje, los rasgos solos cuentan menos.
-                val traits = if (t.tags.isEmpty()) p else p * TRAITS_FACTOR
-                if (traits > s) {
+                // Si la IA conoce al personaje y no lo ve, los rasgos solos cuentan menos.
+                val traits = (if (t.tags.isEmpty()) p else p * TRAITS_FACTOR) * if (t.exclude) 1f else solo
+                val usable = t.exclude || (traits >= MIN_TRAITS && other < OTHER_MAX)
+                if (usable && traits > s) {
                     s = traits
                     if (!t.exclude) approx = true
                 }
@@ -296,6 +343,16 @@ class SearchController(private val app: Application, private val organizer: Orga
         const val MIN_TERM = 0.2f
         const val MIN_SCORE = 0.35f
         const val TRAITS_FACTOR = 0.6f
+        /** Desde acá se toma como que la IA reconoce al personaje pedido. */
+        const val DIRECT_MIN = 0.35f
+        /** Desde acá la IA lo ve bien aunque haya otro personaje más claro (imagen de grupo). */
+        const val DIRECT_SURE = 0.6f
+        /** Coincidencia mínima de rasgos para mostrar un resultado aproximado. */
+        const val MIN_TRAITS = 0.45f
+        /** Si la IA ve a otro personaje con esta seguridad, los rasgos no cuentan. */
+        const val OTHER_MAX = 0.5f
+        /** Baja el puntaje cuando otro personaje se ve más claro que el pedido. */
+        const val OTHER_PENALTY = 0.75f
         const val GALLERY_TTL_MS = 60_000L
         const val MAX_RECENT = 10
         const val KEY_RECENT = "recent"

@@ -12,8 +12,8 @@ android {
         applicationId = "com.animeorganizer"
         minSdk = 30
         targetSdk = 35
-        versionCode = 29
-        versionName = "1.16"
+        versionCode = 30
+        versionName = "1.17"
 
         // Solo procesadores de celular (ARM). Los x86 son para emuladores
         // y sumaban ~40 MB a la APK.
