@@ -10,6 +10,9 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 ### Buscador (1.14)
 - Botón de lupa arriba o tarjeta "Abrir el buscador": encuentra **cualquier personaje o
   descripción** ("chica de pelo rosa con orejas de gato", "frieren", "genshin", "sin gafas").
+- **Aviso instantáneo de versión nueva (1.18):** al publicar una versión, GitHub manda un aviso por
+  ntfy.sh y la app abierta la busca en el momento. Con la app cerrada sigue revisando sola cada 15 minutos
+  y, al abrirla, detecta las versiones publicadas en las últimas 12 horas.
 - **Eliminar o subir a la nube (1.18):** en los resultados del buscador se marcan imágenes y se pueden
   mandar a la papelera de Android o subir a la nube con las apps instaladas (Google Drive, Google Fotos,
   OneDrive, Mega…), hasta 500 por vez.

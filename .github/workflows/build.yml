@@ -120,3 +120,8 @@ jobs:
             --title "Anime Organizer $v" \
             --notes "Compilada automáticamente desde main. $firma" \
             $tipo
+          # Aviso instantáneo a las apps abiertas (update/UpdateSignal.kt). Si falla, igual
+          # la encuentran en la próxima revisión periódica.
+          if [ "$tipo" = "--latest" ]; then
+            curl -fsS -m 20 -H "Title: Anime Organizer $v" -d "$v" "https://ntfy.sh/anime-organizer-releases-k7q2m9x4" || true
+          fi

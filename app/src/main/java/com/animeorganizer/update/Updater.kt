@@ -112,6 +112,17 @@ class Updater(private val context: Context) {
         WorkManager.getInstance(context).enqueueUniqueWork(ONCE, ExistingWorkPolicy.KEEP, request)
     }
 
+    /**
+     * Revisar ya porque llegó el aviso de versión nueva ([UpdateSignal]). Respeta las mismas
+     * opciones que la revisión periódica (actualización automática y "Solo con Wi-Fi").
+     */
+    fun checkSoon() {
+        val request = OneTimeWorkRequestBuilder<UpdateWorker>()
+            .setConstraints(constraints())
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(SIGNAL, ExistingWorkPolicy.KEEP, request)
+    }
+
     // La consulta a GitHub es chica: se hace con cualquier conexión para que el indicador de versión
     // nueva esté al día. La descarga grande sigue respetando "Solo con Wi-Fi".
     private fun constraints() = Constraints.Builder()
@@ -491,7 +502,8 @@ class Updater(private val context: Context) {
         private const val API_LATEST = "https://api.github.com/repos/marcoscd2203/Anime-Organizer-/releases/latest"
         private const val PERIODIC = "update-check"
         /** Cada cuánto busca versión nueva (WorkManager admite desde 15 minutos). */
-        private const val CHECK_MINUTES = 30L
+        private const val CHECK_MINUTES = 15L
+        private const val SIGNAL = "update-check-signal"
         private const val ONCE = "update-check-now"
         private const val CHANNEL = "updates"
         const val PROGRESS_ID = 20
