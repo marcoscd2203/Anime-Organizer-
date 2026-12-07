@@ -20,6 +20,9 @@ import java.net.URLEncoder
  */
 internal class OnlineLookup(context: Context) {
     private val prefs = context.getSharedPreferences("search_cache", Context.MODE_PRIVATE)
+    private val userAgent = "AnimeOrganizer/" + runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    }.getOrNull().orEmpty().ifEmpty { "1" }
 
     /** Una sugerencia del autocompletado de Danbooru. */
     class Hit(
@@ -106,7 +109,7 @@ internal class OnlineLookup(context: Context) {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS
-            setRequestProperty("User-Agent", "AnimeOrganizer/1.14")
+            setRequestProperty("User-Agent", userAgent)
             setRequestProperty("Accept", "application/json")
         }
         return try {

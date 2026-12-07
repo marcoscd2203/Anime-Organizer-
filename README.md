@@ -1,4 +1,4 @@
-# Anime Organizer 1.15
+# Anime Organizer 1.16
 
 App Android (11 o superior) que encuentra imágenes de **Hatsune Miku** y **Kasane Teto** en el
 teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Teto`.
@@ -21,6 +21,9 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
   después funciona sin conexión. Sin internet usa el diccionario y las etiquetas del modelo.
 - Cada condición aparece como una ficha (se quita tocándola; "sin" o "-" excluye). Los resultados
   se ordenan por coincidencia y se pueden mover a `<carpeta principal>/<carpeta>`.
+- **Búsquedas recientes (1.16):** con el buscador vacío aparecen las últimas 10 búsquedas; se
+  repiten tocándolas, se olvidan con la X o todas con "Borrar historial". Solo se guardan en el
+  teléfono.
 
 ### Carpeta principal (1.14)
 - Configurar → "Dónde se guardan" → **Elegir carpeta**: se elige con el selector de Android

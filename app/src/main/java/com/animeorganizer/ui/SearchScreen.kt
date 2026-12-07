@@ -10,6 +10,7 @@ import android.provider.MediaStore
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.TravelExplore
@@ -374,7 +376,17 @@ fun SearchScreen(onClose: () -> Unit) {
 
             when {
                 results == null -> item(span = { GridItemSpan(maxLineSpan) }, key = "help") {
-                    SearchHelp(onExample = { runSearch(it) })
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (state.recent.isNotEmpty()) {
+                            RecentSearches(
+                                recent = state.recent,
+                                onPick = { runSearch(it) },
+                                onForget = search::forgetRecent,
+                                onClear = search::clearRecent,
+                            )
+                        }
+                        SearchHelp(onExample = { runSearch(it) })
+                    }
                 }
                 results.isEmpty() && !state.busy -> item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
                     Box(Modifier.height(320.dp)) {
@@ -503,6 +515,34 @@ private fun IndexStatus(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecentSearches(
+    recent: List<String>,
+    onPick: (String) -> Unit,
+    onForget: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    SectionCard(title = "Búsquedas recientes", icon = Icons.Outlined.History) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            recent.forEach { q ->
+                InputChip(
+                    selected = false,
+                    onClick = { onPick(q) },
+                    label = { Text(q, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    trailingIcon = {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "Olvidar",
+                            modifier = Modifier.size(16.dp).clip(RoundedCornerShape(8.dp)).clickable { onForget(q) },
+                        )
+                    },
+                )
+            }
+        }
+        TextButton(onClick = onClear) { Text("Borrar historial") }
+    }
+}
+
 @Composable
 private fun SearchHelp(onExample: (String) -> Unit) {
     SectionCard(title = "¿Qué se puede buscar?", icon = Icons.Filled.Search) {

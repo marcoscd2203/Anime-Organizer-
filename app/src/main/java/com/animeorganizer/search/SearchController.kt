@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.exp
 import kotlin.math.ln
@@ -67,15 +69,20 @@ class SearchController(private val app: Application, private val organizer: Orga
         val galleryCount: Int = 0,
         val moving: Boolean = false,
         val message: String? = null,
+        /** Últimas búsquedas, la más nueva primero. */
+        val recent: List<String> = emptyList(),
     )
 
-    private val _state = MutableStateFlow(State())
+    private val history = app.getSharedPreferences("search_history", android.content.Context.MODE_PRIVATE)
+    private val _state = MutableStateFlow(State(recent = loadRecent()))
     val state: StateFlow<State> = _state.asStateFlow()
 
     private var terms: List<Term> = emptyList()
     private var searchJob: Job? = null
     private var gallery: List<MediaImage> = emptyList()
     private var galleryAt = 0L
+    /** Una puntuación a la vez: la última pedida es la que queda en pantalla. */
+    private val scoring = Mutex()
 
     init {
         // Cuando el índice suma imágenes (se está preparando el buscador), se recalcula.
@@ -94,21 +101,26 @@ class SearchController(private val app: Application, private val organizer: Orga
             clear()
             return
         }
-        searchJob = scope.launch {
+        lateinit var job: Job
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             _state.update { it.copy(busy = true, status = "Entendiendo la búsqueda…") }
             try {
                 val (_, resolver) = setup.await()
                 terms = resolver.resolve(q) { s -> _state.update { it.copy(status = s) } }
                 _state.update { it.copy(chips = terms.map(::chipOf), status = "Buscando en la galería…") }
+                if (terms.any { it.kind != Term.Kind.UNKNOWN }) addRecent(q)
                 rescore(refreshGallery = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 _state.update { it.copy(message = "No se pudo buscar: ${e.message}") }
             } finally {
-                _state.update { it.copy(busy = false, status = null) }
+                // Si ya empezó otra búsqueda, esa maneja el indicador.
+                if (searchJob === job) _state.update { it.copy(busy = false, status = null) }
             }
         }
+        searchJob = job
+        job.start()
     }
 
     /** Quita una condición (la ficha con la X). */
@@ -127,6 +139,26 @@ class SearchController(private val app: Application, private val organizer: Orga
     }
 
     fun consumeMessage() = _state.update { it.copy(message = null) }
+
+    // ---------- Búsquedas recientes ----------
+
+    private fun loadRecent(): List<String> = runCatching {
+        val arr = org.json.JSONArray(history.getString(KEY_RECENT, null) ?: "[]")
+        (0 until arr.length()).map { arr.getString(it) }.filter { it.isNotBlank() }
+    }.getOrDefault(emptyList())
+
+    private fun saveRecent(list: List<String>) {
+        history.edit().putString(KEY_RECENT, org.json.JSONArray(list).toString()).apply()
+        _state.update { it.copy(recent = list) }
+    }
+
+    private fun addRecent(q: String) =
+        saveRecent((listOf(q) + _state.value.recent.filterNot { it.equals(q, ignoreCase = true) }).take(MAX_RECENT))
+
+    /** Quita una búsqueda de la lista de recientes. */
+    fun forgetRecent(q: String) = saveRecent(_state.value.recent - q)
+
+    fun clearRecent() = saveRecent(emptyList())
 
     /** Sugerencias de etiquetas para lo que se está escribiendo. */
     suspend fun suggest(prefix: String): List<String> {
@@ -147,7 +179,9 @@ class SearchController(private val app: Application, private val organizer: Orga
 
     // ---------- Puntuación ----------
 
-    private suspend fun rescore(refreshGallery: Boolean) {
+    private suspend fun rescore(refreshGallery: Boolean) = scoring.withLock { rescoreLocked(refreshGallery) }
+
+    private suspend fun rescoreLocked(refreshGallery: Boolean) {
         val index = organizer.awaitIndex()
         val now = System.currentTimeMillis()
         if (refreshGallery || gallery.isEmpty() || now - galleryAt > GALLERY_TTL_MS) {
@@ -263,5 +297,7 @@ class SearchController(private val app: Application, private val organizer: Orga
         const val MIN_SCORE = 0.35f
         const val TRAITS_FACTOR = 0.6f
         const val GALLERY_TTL_MS = 60_000L
+        const val MAX_RECENT = 10
+        const val KEY_RECENT = "recent"
     }
 }
