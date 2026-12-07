@@ -515,7 +515,6 @@ private fun IndexStatus(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecentSearches(
     recent: List<String>,
@@ -544,6 +543,7 @@ private fun RecentSearches(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SearchHelp(onExample: (String) -> Unit) {
     SectionCard(title = "¿Qué se puede buscar?", icon = Icons.Filled.Search) {
