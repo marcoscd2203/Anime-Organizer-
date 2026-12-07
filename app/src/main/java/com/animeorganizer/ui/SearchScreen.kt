@@ -32,8 +32,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -47,6 +47,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Public
@@ -173,23 +175,63 @@ fun SearchScreen(onClose: () -> Unit) {
     }
 
     // Mover: Android pide permiso en bloques (o lo aprueba solo con "Gestión de contenido multimedia").
-    var pending by remember { mutableStateOf<Pair<String, SystemBatches<MediaImage>>?>(null) }
+    // Carpeta de destino, o null para mandar a la papelera.
+    var pending by remember { mutableStateOf<Pair<String?, SystemBatches<MediaImage>>?>(null) }
     var nextBatch by remember { mutableStateOf<IntentSenderRequest?>(null) }
-    fun requestFor(b: SystemBatches<MediaImage>): IntentSenderRequest =
-        IntentSenderRequest.Builder(MediaStore.createWriteRequest(context.contentResolver, b.current()!!).intentSender).build()
+    var askTrash by remember { mutableStateOf(false) }
+    fun requestFor(b: SystemBatches<MediaImage>, trash: Boolean): IntentSenderRequest {
+        val uris = b.current()!!
+        val request = if (trash) MediaRepository.trashRequest(context, uris)
+        else MediaStore.createWriteRequest(context.contentResolver, uris)
+        return IntentSenderRequest.Builder(request.intentSender).build()
+    }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
         val (name, b) = pending ?: return@rememberLauncherForActivityResult
         if (b.onResult(res.resultCode == Activity.RESULT_OK)) {
-            nextBatch = requestFor(b)
+            nextBatch = requestFor(b, trash = name == null)
             return@rememberLauncherForActivityResult
         }
         pending = null
         if (b.granted.isEmpty()) {
             organizer.showMessage("Operación cancelada.")
+        } else if (name == null) {
+            // Android ya las mandó a la papelera al aceptar cada bloque.
+            search.trashed(b.granted.size)
+            selected = emptySet()
         } else {
             search.move(b.granted.toList(), name)
             selected = emptySet()
         }
+    }
+    fun startTrash() {
+        val images = search.imagesFor(selected)
+        if (images.isEmpty()) return
+        val b = SystemBatches(images) { it.uri }
+        if (b.total > 1 && !MediaRepository.canManageMedia(context)) {
+            organizer.showMessage("Android va a pedir confirmación ${b.total} veces (de a ${SystemBatches.SIZE}).")
+        }
+        pending = null to b
+        launcher.launch(requestFor(b, trash = true))
+    }
+    // Subir a la nube: Android ofrece las apps instaladas (Google Drive, Google Fotos, OneDrive…).
+    fun shareToCloud() {
+        val uris = search.imagesFor(selected).map { it.uri }
+        if (uris.isEmpty()) return
+        if (uris.size > MAX_SHARE) {
+            organizer.showMessage("Se pueden subir hasta $MAX_SHARE imágenes a la vez: marcá menos.")
+            return
+        }
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "image/*"
+            putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, ArrayList(uris))
+            clipData = android.content.ClipData.newRawUri(null, uris.first()).also { clip ->
+                uris.drop(1).forEach { clip.addItem(android.content.ClipData.Item(it)) }
+            }
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            context.startActivity(android.content.Intent.createChooser(send, "Subir ${uris.size} imágenes a la nube"))
+        }.onFailure { organizer.showMessage("No hay ninguna app de nube instalada (Google Drive, Google Fotos, OneDrive…).") }
     }
     LaunchedEffect(nextBatch) {
         nextBatch?.let { launcher.launch(it) }
@@ -229,11 +271,27 @@ fun SearchScreen(onClose: () -> Unit) {
                             organizer.showMessage("Android va a pedir confirmación ${b.total} veces (de a ${SystemBatches.SIZE}).")
                         }
                         pending = folder to b
-                        launcher.launch(requestFor(b))
+                        launcher.launch(requestFor(b, trash = false))
                     },
                 ) { Text("Mover") }
             },
             dismissButton = { TextButton(onClick = { askFolder = false }) { Text("Cancelar") } },
+        )
+    }
+
+    if (askTrash) {
+        AlertDialog(
+            onDismissRequest = { askTrash = false },
+            icon = { Icon(Icons.Outlined.Delete, null) },
+            title = { Text("Eliminar ${selected.size.grouped()} imágenes") },
+            text = { Text("Van a la papelera de Android: se pueden recuperar unos 30 días.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    askTrash = false
+                    startTrash()
+                }) { Text("Eliminar") }
+            },
+            dismissButton = { TextButton(onClick = { askTrash = false }) { Text("Cancelar") } },
         )
     }
 
@@ -291,17 +349,23 @@ fun SearchScreen(onClose: () -> Unit) {
                     ) {
                         // Se marcan las que la IA reconoce; las parecidas (≈) se agregan a mano.
                         val sure = results.orEmpty().filter { !it.approx }.ifEmpty { results.orEmpty() }
-                        Button(
-                            onClick = {
-                                selected = sure.mapTo(HashSet()) { it.image.uri }
-                                folder = search.suggestedFolder()
-                                askFolder = true
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(Icons.Filled.CreateNewFolder, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Organizar ${sure.size.grouped()} en carpeta nueva")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    selected = sure.mapTo(HashSet()) { it.image.uri }
+                                    folder = search.suggestedFolder()
+                                    askFolder = true
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Filled.CreateNewFolder, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Organizar ${sure.size.grouped()}")
+                            }
+                            // Marcar para eliminar o subir a la nube.
+                            OutlinedButton(onClick = { selected = sure.mapTo(HashSet()) { it.image.uri } }) {
+                                Text("Marcar")
+                            }
                         }
                         if (state.analyzing || org.indexing) {
                             Hint("Todavía se están analizando imágenes: pueden aparecer más.")
@@ -323,7 +387,15 @@ fun SearchScreen(onClose: () -> Unit) {
                             CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                             Text("Moviendo…", Modifier.weight(1f))
                         } else {
-                            OutlinedButton(onClick = { selected = emptySet() }) { Text("Desmarcar") }
+                            IconButton(onClick = { selected = emptySet() }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Desmarcar")
+                            }
+                            IconButton(onClick = { askTrash = true }) {
+                                Icon(Icons.Outlined.Delete, contentDescription = "Eliminar")
+                            }
+                            IconButton(onClick = ::shareToCloud) {
+                                Icon(Icons.Outlined.CloudUpload, contentDescription = "Subir a la nube")
+                            }
                             Button(
                                 onClick = {
                                     folder = search.suggestedFolder()
@@ -333,7 +405,7 @@ fun SearchScreen(onClose: () -> Unit) {
                             ) {
                                 Icon(Icons.Filled.CreateNewFolder, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Mover ${selected.size.grouped()} a carpeta")
+                                Text("Mover ${selected.size.grouped()}")
                             }
                         }
                     }
@@ -433,7 +505,7 @@ fun SearchScreen(onClose: () -> Unit) {
                         )
                     }
                 }
-                else -> itemsIndexed(results, key = { _, it -> it.image.uri.toString() }) { index, hit ->
+                else -> resultItems(results) { index, hit ->
                     ResultTile(
                         hit = hit,
                         checked = hit.image.uri in selected,
@@ -456,6 +528,44 @@ fun SearchScreen(onClose: () -> Unit) {
             }
         }
     }
+}
+
+private const val MAX_SHARE = 500
+
+/**
+ * Resultados en dos grupos, como en el escaneo de Miku y Teto: primero las que
+ * la IA reconoce directamente y después las parecidas por rasgos. Los resultados
+ * ya vienen ordenados así, por eso el índice coincide con el del visor.
+ */
+private fun LazyGridScope.resultItems(
+    results: List<SearchController.Hit>,
+    tile: @Composable (index: Int, hit: SearchController.Hit) -> Unit,
+) {
+    val exact = results.count { !it.approx }
+    val similar = results.size - exact
+    if (exact > 0) {
+        item(span = { GridItemSpan(maxLineSpan) }, key = "head-exact") {
+            SectionHeader("La IA lo reconoce", exact)
+        }
+    }
+    results.forEachIndexed { index, hit ->
+        if (index == exact && similar > 0) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "head-similar") {
+                SectionHeader("Parecidas por rasgos", similar)
+            }
+        }
+        item(key = hit.image.uri.toString()) { tile(index, hit) }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String, count: Int) {
+    Text(
+        "$title (${count.grouped()})",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+    )
 }
 
 @Composable

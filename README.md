@@ -10,6 +10,9 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 ### Buscador (1.14)
 - Botón de lupa arriba o tarjeta "Abrir el buscador": encuentra **cualquier personaje o
   descripción** ("chica de pelo rosa con orejas de gato", "frieren", "genshin", "sin gafas").
+- **Eliminar o subir a la nube (1.18):** en los resultados del buscador se marcan imágenes y se pueden
+  mandar a la papelera de Android o subir a la nube con las apps instaladas (Google Drive, Google Fotos,
+  OneDrive, Mega…), hasta 500 por vez.
 - **Buscar y organizar (1.18):** no hace falta preparar nada antes. Se escribe el personaje, la app
   trae sus datos de internet y, si hay imágenes que la IA todavía no miró, las analiza sola en segundo
   plano; los resultados aparecen a medida que avanza. Al terminar, "Organizar en carpeta nueva" marca

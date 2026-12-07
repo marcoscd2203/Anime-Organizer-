@@ -154,11 +154,11 @@ class SearchController(private val app: Application, private val organizer: Orga
         }
         lateinit var job: Job
         job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            _state.update { it.copy(busy = true, status = "Entendiendo la búsqueda…") }
+            _state.update { it.copy(busy = true, status = "Buscando los rasgos en internet…") }
             try {
                 val (_, resolver) = setup.await()
                 terms = resolver.resolve(q) { s -> _state.update { it.copy(status = s) } }
-                _state.update { it.copy(chips = terms.map(::chipOf), status = "Buscando en la galería…") }
+                _state.update { it.copy(chips = terms.map(::chipOf), status = "Buscando esas imágenes en el teléfono…") }
                 if (terms.any { it.kind != Term.Kind.UNKNOWN }) addRecent(q)
                 rescore(refreshGallery = true)
                 maybeAnalyze()
@@ -384,6 +384,12 @@ class SearchController(private val app: Application, private val organizer: Orga
             }
             rescore(refreshGallery = true)
         }
+    }
+
+    /** Android ya las mandó a la papelera: se quitan de los resultados. */
+    fun trashed(count: Int) {
+        _state.update { it.copy(message = "$count imágenes enviadas a la papelera (se pueden recuperar unos 30 días).") }
+        scope.launch { rescore(refreshGallery = true) }
     }
 
     fun imagesFor(uris: Set<Uri>): List<MediaImage> =
