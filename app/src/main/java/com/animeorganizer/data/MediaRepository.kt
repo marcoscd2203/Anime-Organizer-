@@ -10,9 +10,39 @@ import android.os.Bundle
 import android.provider.MediaStore
 
 object MediaRepository {
-    /** Carpeta donde se reúnen las imágenes encontradas. */
-    const val TARGET_RELATIVE_PATH = "Pictures/Miku y Teto/"
-    const val TARGET_DISPLAY = "Pictures/Miku y Teto"
+    /**
+     * Carpeta principal elegida en Configurar (por defecto `Pictures/`). Adentro quedan
+     * "Miku y Teto", "Anime Studio" y las carpetas del buscador.
+     */
+    @Volatile
+    var base: String = AppSettings.DEFAULT_BASE
+
+    /** Carpeta donde se reúnen las imágenes de Miku y Teto. */
+    val TARGET_RELATIVE_PATH: String get() = base + "Miku y Teto/"
+    val TARGET_DISPLAY: String get() = TARGET_RELATIVE_PATH.trimEnd('/')
+    val BASE_DISPLAY: String get() = base.trimEnd('/')
+
+    /** Android solo deja guardar imágenes dentro de Pictures o DCIM. */
+    private val IMAGE_ROOTS = listOf("Pictures", "DCIM")
+
+    /** Normaliza una carpeta elegida; null si Android no permite guardar imágenes ahí. */
+    fun validBase(path: String): String? {
+        val parts = path.replace("\\", "/").split('/').map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return null
+        val root = IMAGE_ROOTS.firstOrNull { it.equals(parts[0], ignoreCase = true) } ?: return null
+        return (listOf(root) + parts.drop(1)).joinToString("/") + "/"
+    }
+
+    /**
+     * Convierte la carpeta elegida con el selector de Android (`content://…/tree/primary%3APictures%2FAnime`)
+     * en una ruta de MediaStore. Solo la memoria interna: las tarjetas SD no admiten mover así.
+     */
+    fun baseFromTree(treeUri: Uri): String? {
+        val id = runCatching { android.provider.DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return null
+        val volume = id.substringBefore(':')
+        if (!volume.equals("primary", ignoreCase = true)) return null
+        return validBase(id.substringAfter(':', ""))
+    }
 
     private val SUPPORTED = setOf("image/jpeg", "image/png", "image/webp", "image/gif")
 

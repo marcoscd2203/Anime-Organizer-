@@ -10,6 +10,7 @@ import androidx.compose.ui.draw.shadow
 import com.animeorganizer.ui.theme.BrandGradientDiagonal
 import com.animeorganizer.ui.theme.MikuTealDeep
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Cancel
@@ -88,7 +89,7 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScanScreen(state: UiState, vm: Organizer, onReview: (ReviewFilter) -> Unit) {
+fun ScanScreen(state: UiState, vm: Organizer, onReview: (ReviewFilter) -> Unit, onSearch: () -> Unit = {}) {
     val context = LocalContext.current
 
     // Permiso principal según la versión de Android.
@@ -157,6 +158,8 @@ fun ScanScreen(state: UiState, vm: Organizer, onReview: (ReviewFilter) -> Unit) 
         Hero(state, onScan = { begin() }, onCancel = vm::cancelScan)
 
         if (state.model !is ModelStatus.Ready) ModelCard(state.model, onRetry = vm::loadModel)
+
+        if (!state.scanning) SearchCard(state, onSearch)
 
         state.notice?.let { notice ->
             Banner(
@@ -511,4 +514,26 @@ fun BatchSelector(state: UiState, vm: Organizer) {
             }
         },
     )
+}
+
+/** Acceso al buscador de cualquier personaje o descripción. */
+@Composable
+private fun SearchCard(state: UiState, onSearch: () -> Unit) {
+    SectionCard(
+        title = "Buscar cualquier personaje o imagen",
+        icon = Icons.Outlined.TravelExplore,
+        subtitle = when {
+            state.indexing -> state.indexProgress?.let { p ->
+                if (p.total > 0) "Preparando el buscador: ${p.done.grouped()} de ${p.total.grouped()}" else null
+            } ?: "Preparando el buscador…"
+            state.indexedCount > 0 -> "${state.indexedCount.grouped()} imágenes listas para buscar"
+            else -> "Escribí un nombre o describí la imagen: las etiquetas se arman solas"
+        },
+    ) {
+        Button(onClick = onSearch, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Outlined.TravelExplore, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Abrir el buscador")
+        }
+    }
 }

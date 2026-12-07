@@ -1,0 +1,267 @@
+package com.animeorganizer.search
+
+import android.app.Application
+import android.net.Uri
+import com.animeorganizer.Organizer
+import com.animeorganizer.data.MediaImage
+import com.animeorganizer.data.MediaRepository
+import com.animeorganizer.data.TagIndex
+import com.animeorganizer.ml.TagVocab
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.max
+
+/**
+ * El buscador: entiende la consulta ([QueryResolver]) y la compara con el índice de etiquetas
+ * de la galería ([TagIndex]). Buscar no usa la IA, así que es instantáneo aunque haya miles de
+ * imágenes; la IA solo se usa una vez por imagen, al preparar el buscador.
+ */
+class SearchController(private val app: Application, private val organizer: Organizer) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val online = OnlineLookup(app)
+    private val setup = scope.async(Dispatchers.Default) {
+        val vocab = TagVocab.get(app)
+        vocab to QueryResolver(vocab, online)
+    }
+
+    /** Una condición tal como se muestra en pantalla. */
+    data class Chip(
+        val label: String,
+        /** Qué etiquetas se usan ("pink hair", "rasgos: pointy ears, elf…"). */
+        val detail: String,
+        val kind: Term.Kind,
+        val exclude: Boolean,
+        val online: Boolean,
+    )
+
+    data class Hit(
+        val image: MediaImage,
+        val score: Float,
+        /** Se encontró por los rasgos del personaje, no porque la IA lo reconociera. */
+        val approx: Boolean,
+    )
+
+    data class State(
+        val query: String = "",
+        val busy: Boolean = false,
+        val status: String? = null,
+        val chips: List<Chip> = emptyList(),
+        /** null: todavía no se buscó nada. */
+        val results: List<Hit>? = null,
+        /** Imágenes de la galería que todavía no se analizaron para el buscador. */
+        val pending: Int = 0,
+        val galleryCount: Int = 0,
+        val moving: Boolean = false,
+        val message: String? = null,
+    )
+
+    private val _state = MutableStateFlow(State())
+    val state: StateFlow<State> = _state.asStateFlow()
+
+    private var terms: List<Term> = emptyList()
+    private var searchJob: Job? = null
+    private var gallery: List<MediaImage> = emptyList()
+    private var galleryAt = 0L
+
+    init {
+        // Cuando el índice suma imágenes (se está preparando el buscador), se recalcula.
+        scope.launch {
+            organizer.state.map { it.indexVersion }.distinctUntilChanged().collect {
+                if (terms.isNotEmpty() || _state.value.results == null) rescore(refreshGallery = false)
+            }
+        }
+    }
+
+    fun search(query: String) {
+        val q = query.trim()
+        _state.update { it.copy(query = q) }
+        searchJob?.cancel()
+        if (q.isEmpty()) {
+            clear()
+            return
+        }
+        searchJob = scope.launch {
+            _state.update { it.copy(busy = true, status = "Entendiendo la búsqueda…") }
+            try {
+                val (_, resolver) = setup.await()
+                terms = resolver.resolve(q) { s -> _state.update { it.copy(status = s) } }
+                _state.update { it.copy(chips = terms.map(::chipOf), status = "Buscando en la galería…") }
+                rescore(refreshGallery = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(message = "No se pudo buscar: ${e.message}") }
+            } finally {
+                _state.update { it.copy(busy = false, status = null) }
+            }
+        }
+    }
+
+    /** Quita una condición (la ficha con la X). */
+    fun removeChip(index: Int) {
+        if (index !in terms.indices) return
+        terms = terms.filterIndexed { i, _ -> i != index }
+        _state.update { it.copy(chips = terms.map(::chipOf), query = terms.joinToString(" ") { t -> (if (t.exclude) "sin " else "") + t.label }) }
+        if (terms.isEmpty()) clear() else scope.launch { rescore(refreshGallery = false) }
+    }
+
+    fun clear() {
+        searchJob?.cancel()
+        terms = emptyList()
+        _state.update { it.copy(query = "", chips = emptyList(), results = null, busy = false, status = null) }
+        scope.launch { rescore(refreshGallery = false) }
+    }
+
+    fun consumeMessage() = _state.update { it.copy(message = null) }
+
+    /** Sugerencias de etiquetas para lo que se está escribiendo. */
+    suspend fun suggest(prefix: String): List<String> {
+        if (prefix.length < 2) return emptyList()
+        val (_, resolver) = setup.await()
+        return withContext(Dispatchers.Default) { resolver.suggest(prefix) }
+    }
+
+    /** Lo que la IA vio en una imagen (para el visor): etiquetas con su probabilidad. */
+    suspend fun tagsOf(image: MediaImage, limit: Int = 14): List<Pair<String, Float>> {
+        val (vocab, _) = setup.await()
+        val entry = organizer.awaitIndex()[image.cacheKey] ?: return emptyList()
+        return TagIndex.decode(entry)
+            .filter { (i, p) -> !vocab.isRating(i) && p >= 0.35f }
+            .take(limit)
+            .map { (i, p) -> vocab.names[i].replace('_', ' ') to p }
+    }
+
+    // ---------- Puntuación ----------
+
+    private suspend fun rescore(refreshGallery: Boolean) {
+        val index = organizer.awaitIndex()
+        val now = System.currentTimeMillis()
+        if (refreshGallery || gallery.isEmpty() || now - galleryAt > GALLERY_TTL_MS) {
+            gallery = withContext(Dispatchers.IO) { runCatching { MediaRepository.queryImages(app) }.getOrDefault(gallery) }
+            galleryAt = now
+        }
+        val excluded = organizer.state.value.settings.excludedFolders
+        val current = terms
+        val images = gallery
+        val (hits, pending) = withContext(Dispatchers.Default) {
+            val pending = images.count { img ->
+                img.cacheKey !in index && (MediaRepository.isInTarget(img) || !MediaRepository.isExcluded(img, excluded))
+            }
+            val active = current.filter { it.kind != Term.Kind.UNKNOWN }
+            val hits = if (active.isEmpty()) {
+                emptyList()
+            } else {
+                images.mapNotNull { img ->
+                    val entry = index[img.cacheKey] ?: return@mapNotNull null
+                    if (entry.isEmpty()) return@mapNotNull null
+                    score(active, entry)?.let { (s, approx) -> Hit(img, s, approx) }
+                }.sortedByDescending { it.score }
+            }
+            hits to pending
+        }
+        _state.update {
+            it.copy(
+                results = if (current.isEmpty()) null else hits,
+                pending = pending,
+                galleryCount = images.size,
+            )
+        }
+    }
+
+    /** Media geométrica de las condiciones: todas tienen que cumplirse bastante. */
+    private fun score(terms: List<Term>, entry: ByteArray): Pair<Float, Boolean>? {
+        var logSum = 0.0
+        var approx = false
+        for (t in terms) {
+            var direct = 0f
+            for (tag in t.tags) direct = max(direct, TagIndex.prob(entry, tag))
+            var s = direct
+            if (t.profile.isNotEmpty()) {
+                var p = 0f
+                for (j in t.profile.indices) p += t.weights[j] * TagIndex.prob(entry, t.profile[j])
+                // Si la IA conoce al personaje, los rasgos solos cuentan menos.
+                val traits = if (t.tags.isEmpty()) p else p * TRAITS_FACTOR
+                if (traits > s) {
+                    s = traits
+                    if (!t.exclude) approx = true
+                }
+            }
+            if (t.exclude) s = 1f - s
+            if (s < MIN_TERM) return null
+            logSum += ln(s.toDouble())
+        }
+        val total = exp(logSum / terms.size).toFloat()
+        return if (total >= MIN_SCORE) total to approx else null
+    }
+
+    private fun chipOf(t: Term): Chip {
+        val vocab = TagVocab.get(app)
+        fun names(ids: IntArray, n: Int) = ids.take(n).joinToString(", ") { vocab.names[it].replace('_', ' ') } +
+            if (ids.size > n) "…" else ""
+        val detail = when (t.kind) {
+            Term.Kind.UNKNOWN -> "no se entendió"
+            Term.Kind.SERIES -> "${t.tags.size} personajes: ${names(t.tags, 3)}"
+            Term.Kind.TRAITS -> "por rasgos: ${names(t.profile, 4)}"
+            Term.Kind.CHARACTER -> names(t.tags, 1) + if (t.profile.isNotEmpty()) " (+ rasgos)" else ""
+            Term.Kind.TAG -> names(t.tags, 3)
+        }
+        return Chip(t.label, detail, t.kind, t.exclude, t.online)
+    }
+
+    // ---------- Mover ----------
+
+    /** Nombre de carpeta sugerido a partir de la búsqueda. */
+    fun suggestedFolder(): String =
+        terms.filter { !it.exclude && it.kind != Term.Kind.UNKNOWN }.joinToString(" ") { it.label }
+            .ifBlank { _state.value.query }
+            .let(::cleanFolder)
+            .replaceFirstChar { it.uppercase() }
+
+    fun cleanFolder(name: String): String =
+        name.replace(Regex("[\\\\/:*?\"<>|]"), " ").replace(Regex("\\s+"), " ").trim().take(60)
+
+    /** Mueve a `<carpeta principal>/<carpeta>/` las imágenes ya autorizadas por Android. */
+    fun move(images: List<MediaImage>, folder: String) {
+        val name = cleanFolder(folder).ifEmpty { "Búsqueda" }
+        val path = MediaRepository.base + "$name/"
+        _state.update { it.copy(moving = true) }
+        scope.launch {
+            val moved = withContext(Dispatchers.IO) {
+                images.count { MediaRepository.moveTo(app, it.uri, path, it.name) }
+            }
+            val failed = images.size - moved
+            _state.update {
+                it.copy(
+                    moving = false,
+                    message = "$moved imágenes movidas a ${MediaRepository.BASE_DISPLAY}/$name" +
+                        if (failed > 0) " ($failed no se pudieron mover)." else ".",
+                )
+            }
+            rescore(refreshGallery = true)
+        }
+    }
+
+    fun imagesFor(uris: Set<Uri>): List<MediaImage> =
+        _state.value.results.orEmpty().map { it.image }.filter { it.uri in uris }
+
+    private companion object {
+        const val MIN_TERM = 0.2f
+        const val MIN_SCORE = 0.35f
+        const val TRAITS_FACTOR = 0.6f
+        const val GALLERY_TTL_MS = 60_000L
+    }
+}

@@ -63,10 +63,13 @@ data class AppSettings(
     val foldersInitialized: Boolean = false,
     /** Imágenes que la IA analiza juntas por pasada. */
     val batchSize: Int = DEFAULT_BATCH,
+    /** Carpeta principal (RELATIVE_PATH) donde quedan todas las imágenes organizadas. */
+    val baseFolder: String = DEFAULT_BASE,
 ) {
     companion object {
         const val DEFAULT_THRESHOLD = 0.60f
         const val DEFAULT_BATCH = 1
+        const val DEFAULT_BASE = "Pictures/"
         val BATCH_OPTIONS = listOf(1, 3, 5)
     }
 }
@@ -84,6 +87,7 @@ class SettingsStore(context: Context) {
         excludedFolders = prefs.getStringSet("excludedFolders", emptySet())?.toSet() ?: emptySet(),
         foldersInitialized = prefs.getBoolean("foldersInitialized", false),
         batchSize = prefs.getInt("batchSize2", AppSettings.DEFAULT_BATCH),
+        baseFolder = prefs.getString("baseFolder", null)?.let(MediaRepository::validBase) ?: AppSettings.DEFAULT_BASE,
     )
 
     fun save(s: AppSettings) {
@@ -96,6 +100,7 @@ class SettingsStore(context: Context) {
             putStringSet("excludedFolders", s.excludedFolders)
             putBoolean("foldersInitialized", s.foldersInitialized)
             putInt("batchSize2", s.batchSize)
+            putString("baseFolder", s.baseFolder)
         }.apply()
     }
 }

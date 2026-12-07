@@ -213,8 +213,8 @@ class Studio(private val app: Application) {
     }.getOrNull()
 
     companion object {
-        const val TARGET = "Pictures/Anime Studio/"
-        const val TARGET_DISPLAY = "Pictures/Anime Studio"
+        val TARGET: String get() = MediaRepository.base + "Anime Studio/"
+        val TARGET_DISPLAY: String get() = TARGET.trimEnd('/')
 
         /** "Anime Studio", "AnimeStudio", "anime_studio", "com.x.animestudio"… */
         fun looksLikeAnimeStudio(text: String): Boolean =
