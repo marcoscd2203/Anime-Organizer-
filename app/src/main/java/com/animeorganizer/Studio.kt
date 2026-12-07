@@ -138,9 +138,13 @@ class Studio(private val app: Application) {
     }
 
     /** Con muchas imágenes, Android pide confirmación en bloques ([SystemBatches]). */
-    private fun start(action: Action, items: List<MediaImage>): IntentSenderRequest {
+    private fun start(action: Action, items: List<MediaImage>): IntentSenderRequest? {
         val batches = SystemBatches(items) { it.uri }
         pending = action to batches
+        if (action == Action.MOVE && MediaRepository.canWriteAll(app)) {
+            batches.grantAll()
+            return onSystemResult(true)
+        }
         return requestFor(action, batches)
     }
 

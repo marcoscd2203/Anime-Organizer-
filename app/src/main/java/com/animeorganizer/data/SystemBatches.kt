@@ -32,6 +32,11 @@ class SystemBatches<T>(items: List<T>, private val uriOf: (T) -> Uri) {
         return next < chunks.size
     }
 
+    /** Sin pedir nada al sistema (Android 11 con acceso a todos los archivos): todo queda aceptado. */
+    fun grantAll() {
+        while (next < chunks.size) granted += chunks[next++]
+    }
+
     companion object {
         const val SIZE = 400
     }

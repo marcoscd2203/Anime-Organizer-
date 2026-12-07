@@ -400,6 +400,10 @@ class Organizer(private val app: Application) {
         val jobs = listOfNotNull(scanJob, indexJob)
         jobs.forEach { it.cancel() }
         kotlinx.coroutines.withTimeoutOrNull(8_000) { jobs.forEach { it.join() } }
+        // Si el modelo seguía analizando y no llegó a frenar, igual fue el usuario quien cerró:
+        // no se toma como cierre inesperado (no se achica el lote ni se descarta el acelerador).
+        // Lo analizado hasta el último guardado queda en la memoria.
+        guard.scanEnded()
     }
 
     /** Vuelve a aplicar los ajustes a los resultados, sin usar el modelo. */
@@ -539,14 +543,23 @@ class Organizer(private val app: Application) {
 
     fun prepareUndo(): IntentSenderRequest? {
         if (lastMoved.isEmpty()) return null
+        val b = SystemBatches(lastMoved) { it.uri }
+        if (MediaRepository.canWriteAll(app)) {
+            b.grantAll()
+            return finishBatches(WriteAction.UNDO, b)
+        }
         pendingAction = WriteAction.UNDO
-        undoBatches = SystemBatches(lastMoved) { it.uri }
-        return requestFor(WriteAction.UNDO, undoBatches!!)
+        undoBatches = b
+        return requestFor(WriteAction.UNDO, b)
     }
 
-    private fun startBatches(action: WriteAction, items: List<Candidate>): IntentSenderRequest {
-        pendingAction = action
+    private fun startBatches(action: WriteAction, items: List<Candidate>): IntentSenderRequest? {
         val b = SystemBatches(items) { it.uri }
+        if (action == WriteAction.MOVE && MediaRepository.canWriteAll(app)) {
+            b.grantAll()
+            return finishBatches(action, b)
+        }
+        pendingAction = action
         batches = b
         if (b.total > 1 && !MediaRepository.canManageMedia(app)) showMessage("Android va a pedir confirmación ${b.total} veces (de a ${SystemBatches.SIZE}).")
         return requestFor(action, b)
@@ -567,6 +580,11 @@ class Organizer(private val app: Application) {
         pendingAction = null
         batches = null
         undoBatches = null
+        return finishBatches(action, b)
+    }
+
+    /** Aplica lo que Android aceptó (o todo, si no hizo falta pedir permiso). */
+    private fun finishBatches(action: WriteAction, b: SystemBatches<*>): IntentSenderRequest? {
         if (b.granted.isEmpty()) {
             showMessage("Operación cancelada.")
             return null

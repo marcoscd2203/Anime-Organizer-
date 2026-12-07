@@ -110,11 +110,6 @@ object MediaRepository {
     }
 
     /**
-     * Mueve el archivo original a la carpeta de destino cambiando su ruta en
-     * MediaStore: no se recomprime ni se copia. Requiere que el usuario haya
-     * aceptado antes la solicitud de `MediaStore.createWriteRequest`.
-     */
-    /**
      * Imágenes en la papelera de Android (las que la app puede ver), de la más reciente a la más
      * vieja. Android las borra solas al vencer el plazo ([TrashedImage.expiresAt], unos 30 días).
      */
@@ -165,7 +160,6 @@ object MediaRepository {
             android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
-    /** Envía a la papelera del sistema (recuperable unos 30 días). */
     /**
      * Android 12+: con "Gestión de contenido multimedia" activada, los pedidos de mover y de
      * papelera se aprueban solos, sin mostrar el aviso de confirmación.
@@ -173,9 +167,25 @@ object MediaRepository {
     fun canManageMedia(context: Context): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && MediaStore.canManageMedia(context)
 
+    /**
+     * Android 11: con "Acceso a todos los archivos" activado se puede mover cualquier imagen
+     * directamente, sin pedir permiso a Android por cada bloque.
+     */
+    fun canWriteAll(context: Context): Boolean =
+        Build.VERSION.SDK_INT == Build.VERSION_CODES.R && android.os.Environment.isExternalStorageManager()
+
+    /** Mover no va a pedir confirmación (Android 12+ con MANAGE_MEDIA, o Android 11 con acceso total). */
+    fun movesWithoutAsking(context: Context): Boolean = canManageMedia(context) || canWriteAll(context)
+
+    /** Envía a la papelera del sistema (recuperable unos 30 días). */
     fun trashRequest(context: Context, uris: List<Uri>) =
         MediaStore.createTrashRequest(context.contentResolver, uris, true)
 
+    /**
+     * Mueve el archivo original a la carpeta de destino cambiando su ruta en
+     * MediaStore: no se recomprime ni se copia. Requiere que el usuario haya
+     * aceptado antes la solicitud de `MediaStore.createWriteRequest` (o [canWriteAll]).
+     */
     fun moveToTarget(context: Context, image: MediaImage): Boolean =
         moveTo(context, image.uri, TARGET_RELATIVE_PATH, image.name)
 

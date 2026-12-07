@@ -15,6 +15,13 @@
         android:name="android.permission.MANAGE_MEDIA"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- "Acceso a todos los archivos", solo en Android 11 (ahí no existe MANAGE_MEDIA): si el
+         usuario lo activa, se mueve sin pedir confirmación por cada bloque de imágenes. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="30"
+        tools:ignore="ScopedStorage" />
+
     <!-- Búsqueda en segundo plano con el teléfono bloqueado. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
