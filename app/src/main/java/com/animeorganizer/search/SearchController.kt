@@ -10,6 +10,7 @@ import com.animeorganizer.data.TagIndex
 import com.animeorganizer.ml.EvidenceEngine
 import com.animeorganizer.ml.TagVocab
 import com.animeorganizer.ml.TrackedTags
+import com.animeorganizer.scan.ColorFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +80,8 @@ class SearchController(private val app: Application, private val organizer: Orga
         val recent: List<String> = emptyList(),
         /** La IA está analizando imágenes para esta búsqueda. */
         val analyzing: Boolean = false,
+        /** Colores de pelo del filtro ("turquesa"): solo se analizan imágenes con esos colores. */
+        val filterColors: List<String> = emptyList(),
     )
 
     private val history = app.getSharedPreferences("search_history", android.content.Context.MODE_PRIVATE)
@@ -93,6 +96,8 @@ class SearchController(private val app: Application, private val organizer: Orga
     private val scoring = Mutex()
     /** Búsqueda que ya puso a analizar la galería (para no reanudar si se pausa a mano). */
     private var analyzedFor: String? = null
+    /** Filtro de color de la búsqueda actual (null: se analiza todo). */
+    private var filter: ColorFilter? = null
 
     init {
         // Cuando el índice suma imágenes (se está preparando el buscador), se recalcula.
@@ -122,7 +127,24 @@ class SearchController(private val app: Application, private val organizer: Orga
         if (o.indexing || o.scanning || o.model !is ModelStatus.Ready) return
         analyzedFor = s.query
         _state.update { it.copy(analyzing = true) }
-        organizer.startIndexing(quiet = true)
+        organizer.startIndexing(quiet = true, filter = filter)
+    }
+
+    /** El botón «Seguir analizando» / «Analizar ahora». */
+    fun analyzeNow() {
+        organizer.startIndexing(filter = if (terms.isEmpty()) null else filter)
+    }
+
+    /**
+     * Filtro de color a partir de los colores de pelo de cada condición (los rasgos del
+     * personaje traídos de internet, o "pink hair" escrito a mano). Las series no filtran:
+     * cada personaje tiene otro color.
+     */
+    private fun filterFor(terms: List<Term>, vocab: TagVocab): ColorFilter? {
+        val groups = terms.filter {
+            !it.exclude && (it.kind == Term.Kind.CHARACTER || it.kind == Term.Kind.TAG || it.kind == Term.Kind.TRAITS)
+        }.map { t -> (t.tags.toList() + t.profile.toList()).filter { it in vocab.names.indices }.map { vocab.names[it] } }
+        return ColorFilter.from(groups, organizer.state.value.settings.searchMode)
     }
 
     private fun finishedAnalyzing() {
@@ -243,9 +265,14 @@ class SearchController(private val app: Application, private val organizer: Orga
         val excluded = organizer.state.value.settings.excludedFolders
         val current = terms
         val images = gallery
+        val colors = organizer.awaitColors()
+        val f = if (current.isEmpty()) null else filterFor(current, TagVocab.get(app))
+        filter = f
         val (hits, pending) = withContext(Dispatchers.Default) {
+            // Las que ya se sabe que no tienen el color buscado no hace falta analizarlas.
             val pending = images.count { img ->
-                img.cacheKey !in index && (MediaRepository.isInTarget(img) || !MediaRepository.isExcluded(img, excluded))
+                img.cacheKey !in index && (MediaRepository.isInTarget(img) || !MediaRepository.isExcluded(img, excluded)) &&
+                    (f == null || colors[img.cacheKey]?.let(f::passes) != false)
             }
             val active = current.filter { it.kind != Term.Kind.UNKNOWN }
             val hits = if (active.isEmpty()) {
@@ -272,6 +299,7 @@ class SearchController(private val app: Application, private val organizer: Orga
                 results = if (current.isEmpty()) null else hits,
                 pending = pending,
                 galleryCount = images.size,
+                filterColors = f?.colors.orEmpty(),
             )
         }
     }

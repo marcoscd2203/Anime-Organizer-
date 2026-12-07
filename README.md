@@ -10,6 +10,10 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 ### Buscador (1.14)
 - Botón de lupa arriba o tarjeta "Abrir el buscador": encuentra **cualquier personaje o
   descripción** ("chica de pelo rosa con orejas de gato", "frieren", "genshin", "sin gafas").
+- **Buscar personajes con filtro de color (1.18):** como con Miku y Teto, al buscar un personaje la app
+  mira primero los colores de cada imagen y la IA analiza solo las que tienen su color de pelo (sacado
+  de sus datos de internet). La huella de color queda guardada: buscar otro personaje después descarta
+  al instante las imágenes que no corresponden, sin volver a abrirlas. En modo Exhaustivo se analiza todo.
 - **Aviso instantáneo de versión nueva (1.18):** al publicar una versión, GitHub manda un aviso por
   ntfy.sh y la app abierta la busca en el momento. Con la app cerrada sigue revisando sola cada 15 minutos
   y, al abrirla, detecta las versiones publicadas en las últimas 12 horas.

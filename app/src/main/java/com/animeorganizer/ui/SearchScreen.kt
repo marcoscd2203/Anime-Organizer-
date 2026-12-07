@@ -468,9 +468,10 @@ fun SearchScreen(onClose: () -> Unit) {
                         indexing = org.indexing,
                         progress = org.indexProgress,
                         pending = state.pending,
+                        filterColors = state.filterColors,
                         modelReady = org.model is ModelStatus.Ready,
                         scanning = org.scanning,
-                        onStart = organizer::startIndexing,
+                        onStart = search::analyzeNow,
                         onCancel = organizer::cancelIndexing,
                     )
                 }
@@ -615,11 +616,17 @@ private fun IndexStatus(
     indexing: Boolean,
     progress: com.animeorganizer.data.ScanProgress?,
     pending: Int,
+    filterColors: List<String>,
     modelReady: Boolean,
     scanning: Boolean,
     onStart: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val colorNote = if (searching && filterColors.isNotEmpty()) {
+        " Como con Miku y Teto, solo se miran las que tienen pelo " + filterColors.joinToString(" y ") + "."
+    } else {
+        ""
+    }
     when {
         indexing -> SectionCard(title = "Analizando tus imágenes", icon = Icons.Outlined.TravelExplore) {
             val p = progress
@@ -628,7 +635,9 @@ private fun IndexStatus(
                 Hint(
                     "${p.done.grouped()} de ${p.total.grouped()} imágenes" +
                         (p.etaSeconds?.let { " · faltan ~${formatDuration(it)}" } ?: "") +
-                        if (searching) ". Los resultados aparecen a medida que avanza." else ".",
+                        (if (searching) ". Los resultados aparecen a medida que avanza." else ".") +
+                        (if (p.skippedByFilter > 0) " ${p.skippedByFilter.grouped()} descartadas por color." else "") +
+                        colorNote,
                 )
             } else {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -639,7 +648,7 @@ private fun IndexStatus(
         pending > 0 -> Banner(
             icon = Icons.Outlined.Info,
             text = if (searching) {
-                "Faltan ${pending.grouped()} imágenes por analizar para esta búsqueda. Se hace en segundo plano y queda guardado."
+                "Faltan ${pending.grouped()} imágenes por analizar para esta búsqueda. Se hace en segundo plano y queda guardado." + colorNote
             } else {
                 "Hay ${pending.grouped()} imágenes sin analizar. Se analizan solas al buscar, o podés adelantarlo ahora."
             },
