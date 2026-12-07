@@ -1,4 +1,4 @@
-# Respaldo del chat y pendientes — 2026-12-06
+# Respaldo del chat y pendientes — 2026-12-07
 
 ## Hecho en esta sesión
 | Versión | Cambio | Estado |
@@ -12,7 +12,7 @@
 | 1.15 | Android 11: mover sin avisos con "Acceso a todos los archivos"; Salir en medio de una búsqueda ya no cuenta como cierre inesperado; `AGENTS.md` queda en el repo | Publicada (PR #8) |
 | 1.16 | Búsquedas recientes en el buscador; una búsqueda nueva ya no se mezcla con la anterior si se escribe rápido (la puntuación va de a una y el indicador de "buscando" lo maneja la última); el buscador se identifica ante Danbooru con la versión real de la app | Publicada (PR #9) |
 | 1.17 | Búsqueda más precisa: si la IA reconoce al personaje, eso manda; los rasgos solo cuentan si coinciden mucho y no hay otro personaje claro; primero lo reconocido y después lo aproximado (≈); en imágenes de grupo los rasgos no cuentan (buscador y escaneo), para no confundir grupos como Roselia con Miku o Teto | Publicada (PR #10) |
-| 1.18 | El buscador ya no pide "preparar" antes: al buscar un personaje trae sus datos de internet, analiza solo las imágenes que faltan y muestra resultados a medida que avanza; botón "Organizar en carpeta nueva"; resultados separados en "La IA lo reconoce" y "Parecidas por rasgos"; marcar para eliminar (papelera) o subir a la nube | En PR |
+| 1.18 | El buscador ya no pide "preparar" antes: al buscar un personaje trae sus datos de internet, analiza solo las imágenes que faltan y muestra resultados a medida que avanza; botón "Organizar en carpeta nueva"; resultados separados en "La IA lo reconoce" y "Parecidas por rasgos"; marcar para eliminar (papelera) o subir a la nube | En PR #11 (CI OK, falta unir) |
 
 ### Detalle de la 1.12
 - **Salir** (ícono de apagado en el encabezado, `ui/AppRoot.kt`):
@@ -36,7 +36,7 @@
 - [ ] **Pasar de 1.11 a 1.12.** Todavía usa el instalador viejo y puede fallar. Si falla, instalar la APK a mano desde la Release v1.12; desde ahí, las siguientes usan el instalador normal.
 - [ ] **Confirmar que el actualizador funciona** cuando salga la 1.13: debe aparecer la pantalla "¿Querés actualizar esta app?".
 - [ ] **Probar la 1.13:** volver a escanear y comprobar que solo se repasan las imágenes con indicios (no toda la galería) y que aparecen las etiquetas de versión (Snow Miku…) en Revisar.
-- [ ] **Probar la 1.14:** "Preparar el buscador", buscar un personaje que el modelo no conoce (por rasgos), una descripción en español y "sin" algo; mover resultados a una carpeta; elegir otra carpeta principal en Configurar y comprobar que Miku y Teto se mueven ahí.
+- [ ] **Probar la 1.14:** buscar un personaje que el modelo no conoce (por rasgos), una descripción en español y "sin" algo; mover resultados a una carpeta; elegir otra carpeta principal en Configurar y comprobar que Miku y Teto se mueven ahí.
 - [ ] **Probar el indicador de versión nueva** cuando salga la 1.14: ícono arriba, punto en Ajustes y aviso con "Descargar" (la búsqueda corre cada 30 minutos).
 - [ ] **Revisar la Papelera.** Comprobar si muestra imágenes que mandaron a la papelera otras apps; depende de lo que MediaStore deje leer.
 - [ ] **Revisar la memoria de escaneo al salir.** Probar **Salir** en medio de una búsqueda y comprobar que al volver no se pierde lo analizado ni aparece un aviso de cierre inesperado. En la 1.15, `Organizer.shutdown()` marca la búsqueda como terminada aunque el modelo no llegue a frenar en 8 s.
@@ -44,6 +44,8 @@
 - [ ] **Probar la 1.18:** con imágenes sin analizar, buscar un personaje y comprobar que el análisis arranca solo, que los resultados van apareciendo y que "Organizar en carpeta nueva" mueve las reconocidas a una carpeta con su nombre. Pausar y volver a buscar lo mismo debe retomar. Marcar imágenes y probar "Eliminar" (van a la papelera) y el botón de nube (abre Drive, Fotos, OneDrive…).
 - [ ] **Probar la 1.17:** buscar un personaje con parecidos (por ejemplo uno de pelo azul) y comprobar que arriba salen solo imágenes de ese personaje y que los ≈ van al final sin otros personajes conocidos. Comprobar que imágenes de grupo (Roselia) ya no salen como Miku ni Teto.
 - [ ] **Probar la 1.16:** buscar dos cosas seguidas rápido y comprobar que quedan los resultados de la última; que aparezcan las búsquedas recientes con el buscador vacío y que la X y "Borrar historial" funcionen.
+- [ ] **Unir el PR #11 (1.18)** cuando se autorice: al unirlo se publica la Release v1.18.
+- [ ] **Idea: subida directa a Google Drive.** Hoy la nube usa el menú "Compartir" de Android. Subir sin ese paso requiere un proyecto de Google Cloud con OAuth e inicio de sesión de Google en la app.
 - [x] **`AGENTS.md`**: ya está en el repo desde el PR #5.
 
 ## Cómo se trabaja (recordatorio)
