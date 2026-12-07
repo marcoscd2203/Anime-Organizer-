@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.outlined.PersonAdd
 import com.animeorganizer.AnimeOrganizerApp
 import com.animeorganizer.ModelStatus
 import com.animeorganizer.cloud.CloudDest
@@ -122,6 +123,7 @@ fun SearchScreen(onClose: () -> Unit) {
     val search = app.search
     val organizer = app.organizer
     val state by search.state.collectAsStateWithLifecycle()
+    val tracked by search.tracked.collectAsStateWithLifecycle()
     val org by organizer.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val focus = LocalFocusManager.current
@@ -549,6 +551,16 @@ fun SearchScreen(onClose: () -> Unit) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             state.chips.forEachIndexed { i, chip -> TermChip(chip) { search.removeChip(i) } }
                         }
+                        val isCharacter = state.chips.any {
+                            !it.exclude && (it.kind == Term.Kind.CHARACTER || it.kind == Term.Kind.TRAITS)
+                        }
+                        if (isCharacter && !state.busy && tracked.none { it.query.equals(state.query, ignoreCase = true) }) {
+                            OutlinedButton(onClick = { search.addCharacter(state.query) }) {
+                                Icon(Icons.Outlined.PersonAdd, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Agregar a Mis personajes")
+                            }
+                        }
                     }
                     state.upload?.let { u ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -583,6 +595,13 @@ fun SearchScreen(onClose: () -> Unit) {
             when {
                 results == null -> item(span = { GridItemSpan(maxLineSpan) }, key = "help") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MyCharacters(
+                            tracked = tracked,
+                            busy = state.busy,
+                            onAdd = search::addCharacter,
+                            onOpen = { runSearch(it) },
+                            onRemove = search::removeCharacter,
+                        )
                         if (state.recent.isNotEmpty()) {
                             RecentSearches(
                                 recent = state.recent,
@@ -797,6 +816,82 @@ private fun RecentSearches(
             }
         }
         TextButton(onClick = onClear) { Text("Borrar historial") }
+    }
+}
+
+/**
+ * «Mis personajes»: se agregan con el nombre; los rasgos y el color de pelo salen de internet
+ * y la app analiza sola las imágenes con ese color, como hace con Miku y Teto.
+ */
+@Composable
+private fun MyCharacters(
+    tracked: List<SearchController.Tracked>,
+    busy: Boolean,
+    onAdd: (String) -> Unit,
+    onOpen: (String) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf("") }
+    SectionCard(
+        title = "Mis personajes",
+        icon = Icons.Outlined.PersonAdd,
+        subtitle = "Se buscan solos, como Miku y Teto: con los rasgos de internet y su color de pelo",
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Nombre (ej.: frieren)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        if (name.isNotBlank() && !busy) {
+                            onAdd(name)
+                            name = ""
+                        }
+                    }),
+                )
+                Button(
+                    onClick = {
+                        onAdd(name)
+                        name = ""
+                    },
+                    enabled = name.isNotBlank() && !busy,
+                ) { Text("Agregar") }
+            }
+            if (tracked.isEmpty()) {
+                Hint(
+                    "Escribí el nombre de un personaje: se buscan sus rasgos en internet, se arma el filtro " +
+                        "con su color de pelo y se analizan solas las imágenes de ese color, sin analizar todo el teléfono.",
+                )
+            }
+            tracked.forEach { t ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onOpen(t.query) }
+                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(t.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        val found = t.found?.let { n ->
+                            "${n.grouped()} reconocidas" + if (t.similar > 0) " · ${t.similar.grouped()} parecidas" else ""
+                        } ?: "Contando…"
+                        val color = if (t.colors.isEmpty()) "sin filtro de color" else "pelo " + t.colors.joinToString(" y ")
+                        val pending = if (t.pending > 0) " · faltan ${t.pending.grouped()}" else ""
+                        Text(
+                            "$found · $color$pending",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { onRemove(t.query) }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Quitar de Mis personajes")
+                    }
+                }
+            }
+        }
     }
 }
 

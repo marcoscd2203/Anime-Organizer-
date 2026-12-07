@@ -23,8 +23,11 @@ class ColorFilter(
     val colors: List<String>,
     private val min: Float,
     private val keepGrayscale: Boolean,
+    /** Si no está vacío: pasa la imagen que cumple cualquiera de estos filtros. */
+    private val alternatives: List<ColorFilter> = emptyList(),
 ) {
     fun passes(signature: ByteArray): Boolean {
+        if (alternatives.isNotEmpty()) return alternatives.any { it.passes(signature) }
         if (signature.size != SIZE) return true
         if (signature[GRAY].toInt() != 0) return keepGrayscale
         val need = (min * PER).roundToInt()
@@ -32,7 +35,11 @@ class ColorFilter(
     }
 
     /** Clave para saber si dos búsquedas usan el mismo filtro. */
-    val key: String = groups.joinToString("|") { it.joinToString(",") } + "/$min/$keepGrayscale"
+    val key: String = if (alternatives.isNotEmpty()) {
+        alternatives.joinToString(" || ") { it.key }
+    } else {
+        groups.joinToString("|") { it.joinToString(",") } + "/$min/$keepGrayscale"
+    }
 
     companion object {
         /** 12 tonos de 30° (el 0 es el rojo) + si es en blanco y negro. */
@@ -74,6 +81,13 @@ class ColorFilter(
             if (groups.isEmpty()) return null
             // Algo más permisivo que con Miku y Teto: cada personaje tiene más o menos pelo a la vista.
             return ColorFilter(groups, colors, minOf(mode.colorMin, 0.006f), keepGrayscale = !mode.skipGrayscale)
+        }
+
+        /** Imágenes que sirven para alguno de los filtros (los personajes guardados). */
+        fun anyOf(filters: List<ColorFilter>): ColorFilter? = when (filters.size) {
+            0 -> null
+            1 -> filters[0]
+            else -> ColorFilter(emptyList(), filters.flatMap { it.colors }.distinct(), 0f, false, filters)
         }
 
         /** Huella de color de una miniatura. */

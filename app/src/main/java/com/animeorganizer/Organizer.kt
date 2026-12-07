@@ -345,6 +345,7 @@ class Organizer(private val app: Application) {
         val t = tagger ?: return showMessage("El reconocimiento todavía no está listo.")
         if (indexJob?.isActive == true) return
         if (scanJob?.isActive == true) return showMessage("Esperá a que termine la búsqueda de Miku y Teto.")
+        indexCancelledByUser = false
         _state.update { it.copy(indexing = true, indexProgress = ScanProgress("Buscando imágenes…", 0, 0)) }
         runCatching { ScanService.start(app) }
         indexJob = scope.launch {
@@ -389,8 +390,14 @@ class Organizer(private val app: Application) {
     }
 
     fun cancelIndexing() {
+        if (indexJob?.isActive == true) indexCancelledByUser = true
         indexJob?.cancel()
     }
+
+    /** El último análisis para el buscador lo pausó el usuario (no se reanuda solo). */
+    @Volatile
+    var indexCancelledByUser = false
+        private set
 
     private fun onResult(result: ImageResult) {
         val candidate = synchronized(lock) {

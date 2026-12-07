@@ -10,6 +10,10 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 ### Buscador (1.14)
 - Botón de lupa arriba o tarjeta "Abrir el buscador": encuentra **cualquier personaje o
   descripción** ("chica de pelo rosa con orejas de gato", "frieren", "genshin", "sin gafas").
+- **Mis personajes (1.18):** en el buscador se agrega un personaje escribiendo su nombre. La app busca
+  sus rasgos en internet (Danbooru), arma el filtro con su color de pelo y analiza sola las imágenes de
+  ese color, sin analizar todo el teléfono antes. Cada vez que se abre la app sigue con las imágenes
+  nuevas y muestra cuántas reconoce de cada uno; tocar uno abre sus resultados para organizarlos.
 - **Buscar personajes con filtro de color (1.18):** como con Miku y Teto, al buscar un personaje la app
   mira primero los colores de cada imagen y la IA analiza solo las que tienen su color de pelo (sacado
   de sus datos de internet). La huella de color queda guardada: buscar otro personaje después descarta

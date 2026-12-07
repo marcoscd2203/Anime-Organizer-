@@ -91,6 +91,25 @@ class SearchController(private val app: Application, private val organizer: Orga
 
     data class Upload(val dest: CloudDest, val done: Int, val total: Int)
 
+    /**
+     * Un personaje guardado en «Mis personajes»: se busca solo, como Miku y Teto.
+     * Con sus rasgos de internet se arma el filtro de color y se analizan solas las imágenes
+     * que tienen su color de pelo.
+     */
+    data class Tracked(
+        /** Lo que se escribió para agregarlo (se vuelve a buscar con esto). */
+        val query: String,
+        val label: String,
+        /** Colores de pelo del filtro; vacío: su pelo no se puede filtrar por color. */
+        val colors: List<String> = emptyList(),
+        /** Imágenes donde la IA lo reconoce (null: todavía no se contó). */
+        val found: Int? = null,
+        /** Parecidas por rasgos. */
+        val similar: Int = 0,
+        /** Imágenes con su color que faltan analizar. */
+        val pending: Int = 0,
+    )
+
     private val history = app.getSharedPreferences("search_history", android.content.Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(State(recent = loadRecent()))
     val state: StateFlow<State> = _state.asStateFlow()
@@ -106,6 +125,17 @@ class SearchController(private val app: Application, private val organizer: Orga
     /** Filtro de color de la búsqueda actual (null: se analiza todo). */
     private var filter: ColorFilter? = null
     private var uploadJob: Job? = null
+
+    private val savedChars = app.getSharedPreferences("characters", android.content.Context.MODE_PRIVATE)
+    private val _tracked = MutableStateFlow(loadTracked())
+    /** «Mis personajes». */
+    val tracked: StateFlow<List<Tracked>> = _tracked.asStateFlow()
+    /** Condiciones de cada personaje guardado (resueltas una vez; internet queda en caché). */
+    private val trackedTerms = HashMap<String, List<Term>>()
+    /** Para no reanudar en bucle el análisis automático con lo mismo. */
+    private var autoKey: String? = null
+    private var autoPaused = false
+    private var trackedAt = 0L
     /** Lo que se iba a subir a OneDrive mientras se iniciaba sesión. */
     private var waitingOneDrive: List<MediaImage>? = null
 
@@ -123,6 +153,10 @@ class SearchController(private val app: Application, private val organizer: Orga
         scope.launch {
             organizer.state.map { it.indexVersion }.distinctUntilChanged().collect {
                 if (terms.isNotEmpty() || _state.value.results == null) rescore(refreshGallery = false)
+                // Los contadores de «Mis personajes», a lo sumo cada tanto mientras se analiza.
+                if (_tracked.value.isNotEmpty() && System.currentTimeMillis() - trackedAt > TRACKED_EVERY_MS) {
+                    refreshTracked(auto = false)
+                }
             }
         }
         // Si la IA todavía cargaba o estaba la búsqueda de Miku y Teto, se analiza cuando se libere.
@@ -132,7 +166,11 @@ class SearchController(private val app: Application, private val organizer: Orga
                 .collect { (_, _, indexing) ->
                     val was = _state.value.analyzing
                     _state.update { it.copy(analyzing = indexing && analyzedFor != null) }
+                    if (!indexing && organizer.indexCancelledByUser) autoPaused = true
                     if (was && !indexing) finishedAnalyzing() else maybeAnalyze()
+                    // Al abrir la app y al terminar cada análisis: se cuentan los personajes
+                    // guardados y se analizan las imágenes nuevas con su color.
+                    if (!indexing) refreshTracked(auto = true)
                 }
         }
     }
@@ -151,7 +189,147 @@ class SearchController(private val app: Application, private val organizer: Orga
 
     /** El botón «Seguir analizando» / «Analizar ahora». */
     fun analyzeNow() {
+        autoPaused = false
         organizer.startIndexing(filter = if (terms.isEmpty()) null else filter)
+    }
+
+    // ---------- Mis personajes ----------
+
+    private fun loadTracked(): List<Tracked> = runCatching {
+        val arr = org.json.JSONArray(savedChars.getString(KEY_CHARS, null) ?: "[]")
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            Tracked(o.getString("q"), o.optString("label", o.getString("q")))
+        }
+    }.getOrDefault(emptyList())
+
+    private fun saveTracked(list: List<Tracked>) {
+        val arr = org.json.JSONArray()
+        list.forEach { arr.put(org.json.JSONObject().put("q", it.query).put("label", it.label)) }
+        savedChars.edit().putString(KEY_CHARS, arr.toString()).apply()
+        _tracked.value = list
+    }
+
+    fun isTracked(query: String) = _tracked.value.any { it.query.equals(query.trim(), ignoreCase = true) }
+
+    /**
+     * Agrega un personaje a «Mis personajes»: busca sus rasgos en internet, arma el filtro con
+     * su color de pelo y empieza a analizar solas las imágenes de ese color. No hace falta
+     * analizar todo el teléfono antes.
+     */
+    fun addCharacter(name: String) {
+        val q = name.trim()
+        if (q.isEmpty()) return
+        if (isTracked(q)) {
+            _state.update { it.copy(message = "«$q» ya está en Mis personajes.") }
+            return
+        }
+        scope.launch {
+            _state.update { it.copy(busy = true, status = "Buscando a «$q» en internet…") }
+            try {
+                val (vocab, resolver) = setup.await()
+                val found = resolver.resolve(q) { s -> _state.update { it.copy(status = s) } }
+                    .filter { !it.exclude && it.kind != Term.Kind.UNKNOWN }
+                if (found.none { it.kind == Term.Kind.CHARACTER || it.kind == Term.Kind.TRAITS }) {
+                    _state.update {
+                        it.copy(message = "No encontré a «$q» como personaje. Probá con su nombre en romaji o en inglés (ej.: frieren, rem).")
+                    }
+                    return@launch
+                }
+                trackedTerms[q.lowercase()] = found
+                val label = found.joinToString(" ") { it.label }.replaceFirstChar { it.uppercase() }
+                saveTracked(_tracked.value + Tracked(q, label))
+                autoPaused = false
+                val colors = filterFor(found, vocab)?.colors.orEmpty()
+                _state.update {
+                    it.copy(
+                        message = if (colors.isEmpty()) {
+                            "$label agregado. Su color de pelo no sirve para filtrar: se analiza todo cuando lo abras."
+                        } else {
+                            "$label agregado: se analizan solas las imágenes con pelo ${colors.joinToString(" y ")}."
+                        },
+                    )
+                }
+                refreshTracked(auto = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(message = "No se pudo agregar «$q»: ${e.message}") }
+            } finally {
+                _state.update { it.copy(busy = false, status = null) }
+            }
+        }
+    }
+
+    fun removeCharacter(query: String) {
+        trackedTerms.remove(query.lowercase())
+        saveTracked(_tracked.value.filterNot { it.query == query })
+    }
+
+    /**
+     * Cuenta lo encontrado de cada personaje guardado y, con [auto], analiza las imágenes que
+     * faltan y tienen el color de alguno (igual que la búsqueda de Miku y Teto al abrir la app).
+     */
+    private suspend fun refreshTracked(auto: Boolean) {
+        val list = _tracked.value
+        if (list.isEmpty()) return
+        trackedAt = System.currentTimeMillis()
+        val (vocab, resolver) = setup.await()
+        for (t in list) {
+            val k = t.query.lowercase()
+            if (k in trackedTerms) continue
+            val found = runCatching { resolver.resolve(t.query) }.getOrNull()
+                ?.filter { !it.exclude && it.kind != Term.Kind.UNKNOWN }
+            if (!found.isNullOrEmpty()) trackedTerms[k] = found
+        }
+        val index = organizer.awaitIndex()
+        val colors = organizer.awaitColors()
+        val excluded = organizer.state.value.settings.excludedFolders
+        val images = scoring.withLock {
+            val now = System.currentTimeMillis()
+            if (gallery.isEmpty() || now - galleryAt > GALLERY_TTL_MS) {
+                gallery = withContext(Dispatchers.IO) { runCatching { MediaRepository.queryImages(app) }.getOrDefault(gallery) }
+                galleryAt = now
+            }
+            gallery
+        }
+        val group = vocab.indexOf(TrackedTags.GROUP)
+        val (updated, union, unionPending) = withContext(Dispatchers.Default) {
+            val waiting = images.filter { img ->
+                img.cacheKey !in index && (MediaRepository.isInTarget(img) || !MediaRepository.isExcluded(img, excluded))
+            }
+            val filters = ArrayList<ColorFilter>()
+            val updated = list.map { t ->
+                val ts = trackedTerms[t.query.lowercase()] ?: return@map t
+                val f = filterFor(ts, vocab)
+                if (f != null) filters += f
+                val wanted = ts.filter { it.kind == Term.Kind.CHARACTER || it.kind == Term.Kind.SERIES }
+                    .flatMapTo(HashSet()) { it.tags.toList() }
+                var exact = 0
+                var similar = 0
+                for (img in images) {
+                    val entry = index[img.cacheKey] ?: continue
+                    if (entry.isEmpty()) continue
+                    val (_, approx) = score(ts, entry, vocab, wanted, group) ?: continue
+                    if (approx) similar++ else exact++
+                }
+                val pending = if (f == null) waiting.size else waiting.count { colors[it.cacheKey]?.let(f::passes) != false }
+                t.copy(colors = f?.colors.orEmpty(), found = exact, similar = similar, pending = pending)
+            }
+            val union = ColorFilter.anyOf(filters)
+            Triple(updated, union, if (union == null) 0 else waiting.count { colors[it.cacheKey]?.let(union::passes) != false })
+        }
+        // Puede haberse quitado o agregado uno mientras se contaba.
+        _tracked.value = _tracked.value.map { cur -> updated.firstOrNull { it.query == cur.query } ?: cur }
+        if (!auto || autoPaused || union == null || unionPending == 0) return
+        val o = organizer.state.value
+        if (o.indexing || o.scanning || o.model !is ModelStatus.Ready) return
+        // Una búsqueda abierta con imágenes por analizar tiene prioridad.
+        if (terms.isNotEmpty() && _state.value.pending > 0 && analyzedFor != _state.value.query) return
+        val key = "${union.key}#$unionPending"
+        if (key == autoKey) return
+        autoKey = key
+        organizer.startIndexing(quiet = true, filter = union)
     }
 
     /**
@@ -504,6 +682,8 @@ class SearchController(private val app: Application, private val organizer: Orga
         const val OTHER_MAX = 0.5f
         /** Baja el puntaje cuando otro personaje se ve más claro que el pedido. */
         const val OTHER_PENALTY = 0.75f
+        const val TRACKED_EVERY_MS = 20_000L
+        const val KEY_CHARS = "list"
         const val GALLERY_TTL_MS = 60_000L
         const val MAX_RECENT = 10
         const val KEY_RECENT = "recent"
