@@ -217,6 +217,11 @@ fun SearchScreen(onClose: () -> Unit) {
                         askFolder = false
                         val images = search.imagesFor(selected)
                         if (images.isEmpty()) return@TextButton
+                        if (MediaRepository.canWriteAll(context)) {
+                            search.move(images, folder)
+                            selected = emptySet()
+                            return@TextButton
+                        }
                         val b = SystemBatches(images) { it.uri }
                         if (b.total > 1 && !MediaRepository.canManageMedia(context)) {
                             organizer.showMessage("Android va a pedir confirmación ${b.total} veces (de a ${SystemBatches.SIZE}).")

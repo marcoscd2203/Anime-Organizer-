@@ -1,4 +1,4 @@
-# Anime Organizer 1.14
+# Anime Organizer 1.15
 
 App Android (11 o superior) que encuentra imágenes de **Hatsune Miku** y **Kasane Teto** en el
 teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Teto`.
@@ -130,7 +130,8 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
   la papelera, deshacer y Studio. Si se cancela un aviso, se aplica solo lo ya aceptado.
   En Android 12 o superior, el botón "Activar" lleva a "Gestión de contenido multimedia": con
   ese acceso, Android aprueba solo mover y mandar a la papelera, sin ningún aviso, y se mueven
-  todas de una vez. En Android 11 ese acceso no existe y se siguen mostrando los avisos.
+  todas de una vez. En Android 11 ese acceso no existe: el botón lleva a "Acceso a todos los
+  archivos", que permite mover (y deshacer) sin avisos; la papelera sigue pidiendo confirmación.
 - **Studio:** busca las imágenes creadas por **Anime Studio**. Android 11+ registra qué app creó
   cada archivo; se detectan solas las fuentes (app, carpeta o nombres de archivo) que contienen
   "Anime Studio", y se puede elegir a mano otra app o carpeta (se recuerda). Buscar por nombre,
@@ -142,7 +143,8 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
   confirmación). Android solo deja ver las que la app puede leer.
 - **Salir:** botón de apagado arriba a la derecha. Cancela la búsqueda si hay una (guardando lo
   analizado), detiene el servicio en segundo plano y cierra la app por completo, también de
-  "Recientes". No deja salir mientras se están moviendo imágenes.
+  "Recientes". No deja salir mientras se están moviendo imágenes. Salir nunca cuenta como cierre
+  inesperado: al volver no se achica el lote ni se deja de usar el acelerador.
 - **Configurar:** sensibilidad (con el número de resultados en vivo), personajes, rasgos, dudosas,
   recortes, fotogramas de GIF y memoria de escaneo.
 
