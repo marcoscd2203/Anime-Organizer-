@@ -99,7 +99,6 @@ import com.animeorganizer.AnimeOrganizerApp
 import com.animeorganizer.ModelStatus
 import com.animeorganizer.cloud.CloudDest
 import com.animeorganizer.cloud.GoogleAuth
-import com.animeorganizer.cloud.OneDriveAuth
 import com.animeorganizer.data.MediaImage
 import com.animeorganizer.data.MediaRepository
 import com.animeorganizer.data.SystemBatches
@@ -241,17 +240,9 @@ fun SearchScreen(onClose: () -> Unit) {
         if (images.isEmpty()) return
         val a = activity ?: return
         when (dest) {
-            CloudDest.ONEDRIVE -> {
-                if (!OneDriveAuth.configured) {
-                    organizer.showMessage("OneDrive todavía no está configurado en esta versión.")
-                } else if (search.uploadOneDrive(images)) {
-                    selected = emptySet()
-                } else {
-                    runCatching { context.startActivity(OneDriveAuth.loginIntent(context)) }
-                        .onSuccess { selected = emptySet() }
-                        .onFailure { organizer.showMessage("No hay navegador para iniciar sesión en Microsoft.") }
-                }
-            }
+            // OneDrive: se le entregan a su app, que ya tiene la cuenta abierta (no hace falta
+            // registrar la app en Microsoft). Ahí se elige la carpeta.
+            CloudDest.ONEDRIVE -> shareToCloud(ONEDRIVE_PACKAGE)
             else -> GoogleAuth.request(a, dest)
                 .addOnSuccessListener { r ->
                     val pi = r.pendingIntent
@@ -272,7 +263,8 @@ fun SearchScreen(onClose: () -> Unit) {
     }
 
     // Otra nube: Android ofrece las apps instaladas (Dropbox, MEGA, Terabox…).
-    fun shareToCloud() {
+    // Con [app], va directo a esa app.
+    fun shareToCloud(app: String? = null) {
         val uris = search.imagesFor(selected).map { it.uri }
         if (uris.isEmpty()) return
         if (uris.size > MAX_SHARE) {
@@ -286,10 +278,20 @@ fun SearchScreen(onClose: () -> Unit) {
                 uris.drop(1).forEach { clip.addItem(android.content.ClipData.Item(it)) }
             }
             addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (app != null) setPackage(app)
         }
         runCatching {
-            context.startActivity(android.content.Intent.createChooser(send, "Subir ${uris.size} imágenes a la nube"))
-        }.onFailure { organizer.showMessage("No hay ninguna app de nube instalada (Google Drive, Google Fotos, OneDrive…).") }
+            context.startActivity(
+                if (app != null) send else android.content.Intent.createChooser(send, "Subir ${uris.size} imágenes a la nube"),
+            )
+        }.onSuccess {
+            if (app != null) selected = emptySet()
+        }.onFailure {
+            organizer.showMessage(
+                if (app == ONEDRIVE_PACKAGE) "Instalá la app de OneDrive e iniciá sesión en ella para subir ahí."
+                else "No hay ninguna app de nube instalada (Google Drive, Google Fotos, OneDrive…).",
+            )
+        }
     }
     LaunchedEffect(nextBatch) {
         nextBatch?.let { launcher.launch(it) }
@@ -344,7 +346,7 @@ fun SearchScreen(onClose: () -> Unit) {
             title = { Text("Subir ${selected.size.grouped()} imágenes") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Hint("Quedan en «Anime Organizer/${search.suggestedFolder().ifEmpty { "Búsqueda" }}».")
+                    Hint("Drive y Fotos: quedan en «Anime Organizer/${search.suggestedFolder().ifEmpty { "Búsqueda" }}». OneDrive: se abre su app para elegir la carpeta.")
                     CloudDest.entries.forEach { dest ->
                         TextButton(
                             onClick = {
@@ -654,6 +656,7 @@ fun SearchScreen(onClose: () -> Unit) {
 }
 
 private const val MAX_SHARE = 500
+private const val ONEDRIVE_PACKAGE = "com.microsoft.skydrive"
 
 /**
  * Resultados en dos grupos, como en el escaneo de Miku y Teto: primero las que

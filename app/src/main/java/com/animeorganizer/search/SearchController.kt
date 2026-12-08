@@ -5,7 +5,6 @@ import android.net.Uri
 import com.animeorganizer.ModelStatus
 import com.animeorganizer.cloud.CloudDest
 import com.animeorganizer.cloud.CloudUploader
-import com.animeorganizer.cloud.OneDriveAuth
 import com.animeorganizer.Organizer
 import com.animeorganizer.data.MediaImage
 import com.animeorganizer.data.MediaRepository
@@ -136,19 +135,8 @@ class SearchController(private val app: Application, private val organizer: Orga
     private var autoKey: String? = null
     private var autoPaused = false
     private var trackedAt = 0L
-    /** Lo que se iba a subir a OneDrive mientras se iniciaba sesión. */
-    private var waitingOneDrive: List<MediaImage>? = null
 
     init {
-        // Volvió el inicio de sesión de Microsoft: se sube lo que estaba esperando.
-        scope.launch {
-            OneDriveAuth.logins.collect { ok ->
-                val images = waitingOneDrive ?: return@collect
-                waitingOneDrive = null
-                if (ok) upload(CloudDest.ONEDRIVE, images) { OneDriveAuth.accessToken(app) }
-                else _state.update { it.copy(message = "No se pudo iniciar sesión en OneDrive.") }
-            }
-        }
         // Cuando el índice suma imágenes (se está preparando el buscador), se recalcula.
         scope.launch {
             organizer.state.map { it.indexVersion }.distinctUntilChanged().collect {
@@ -612,16 +600,6 @@ class SearchController(private val app: Application, private val organizer: Orga
     }
 
     // ---------- Nube ----------
-
-    /** OneDrive: si falta iniciar sesión, la pantalla abre la página de Microsoft y esto queda esperando. */
-    fun uploadOneDrive(images: List<MediaImage>): Boolean {
-        if (!OneDriveAuth.signedIn(app)) {
-            waitingOneDrive = images
-            return false
-        }
-        upload(CloudDest.ONEDRIVE, images) { OneDriveAuth.accessToken(app) }
-        return true
-    }
 
     /** Sube a la nube, a una carpeta (o álbum) con el nombre de la búsqueda. */
     fun upload(dest: CloudDest, images: List<MediaImage>, token: suspend () -> String?) {
