@@ -1,4 +1,4 @@
-# Anime Organizer 1.18
+# Anime Organizer 1.19
 
 App Android (11 o superior) que encuentra imágenes de **Hatsune Miku** y **Kasane Teto** en el
 teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Teto`.
@@ -21,11 +21,12 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 - **Aviso instantáneo de versión nueva (1.18):** al publicar una versión, GitHub manda un aviso por
   ntfy.sh y la app abierta la busca en el momento. Con la app cerrada sigue revisando sola cada 15 minutos
   y, al abrirla, detecta las versiones publicadas en las últimas 12 horas.
-- **Eliminar o subir a la nube (1.18):** en los resultados del buscador se marcan imágenes y se pueden
-  mandar a la papelera de Android o subir a la nube. Google Drive, Google Fotos y OneDrive suben directo
+- **Eliminar o subir a la nube (1.19):** en los resultados del buscador se marcan imágenes y se pueden
+  mandar a la papelera de Android o subir a la nube. Google Drive y Google Fotos suben directo
   desde la app (la primera vez piden permiso a la cuenta) a «Anime Organizer/<búsqueda>» o al álbum
-  «Anime Organizer - <búsqueda>», con barra de progreso y botón para cancelar. "Otra app (Compartir)" usa
-  las apps instaladas (Mega, Dropbox…), hasta 500 por vez.
+  «Anime Organizer - <búsqueda>», con barra de progreso y botón para cancelar. OneDrive se las pasa a
+  la app de OneDrive del teléfono (con su cuenta ya abierta), donde se elige la carpeta. "Otra app
+  (Compartir)" usa las apps instaladas (Mega, Dropbox…), hasta 500 por vez.
 - **Buscar y organizar (1.18):** no hace falta preparar nada antes. Se escribe el personaje, la app
   trae sus datos de internet y, si hay imágenes que la IA todavía no miró, las analiza sola en segundo
   plano; los resultados aparecen a medida que avanza. Al terminar, "Organizar en carpeta nueva" marca

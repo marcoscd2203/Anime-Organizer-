@@ -14,8 +14,8 @@ import java.net.URL
 import java.net.URLEncoder
 
 /**
- * Sube imágenes directo a Google Drive, Google Fotos u OneDrive, a una carpeta (o álbum) con
- * el nombre de la búsqueda dentro de "Anime Organizer".
+ * Sube imágenes directo a Google Drive o Google Fotos, a una carpeta (o álbum) con el nombre de
+ * la búsqueda dentro de "Anime Organizer". OneDrive no pasa por acá: se le entregan a su app.
  */
 class CloudUploader(context: Context) {
     private val resolver = context.contentResolver
@@ -40,7 +40,7 @@ class CloudUploader(context: Context) {
             when (dest) {
                 CloudDest.DRIVE -> driveFolder(access, folder)
                 CloudDest.PHOTOS -> photosAlbum(access, folder)
-                CloudDest.ONEDRIVE -> folder
+                CloudDest.ONEDRIVE -> error("OneDrive se sube con su app")
             }
         }.getOrElse {
             return@withContext Result(0, images.size, it.message)
@@ -65,7 +65,7 @@ class CloudUploader(context: Context) {
                 try {
                     when (dest) {
                         CloudDest.DRIVE -> driveUpload(access, target, image)
-                        CloudDest.ONEDRIVE -> oneDriveUpload(access, target, image)
+                        CloudDest.ONEDRIVE -> error("OneDrive se sube con su app")
                         CloudDest.PHOTOS -> photosBatch += photosUpload(access, image) to image.name
                     }
                     if (dest != CloudDest.PHOTOS) uploaded++
@@ -163,47 +163,6 @@ class CloudUploader(context: Context) {
         return (0 until results.length()).count { results.getJSONObject(it).has("mediaItem") }
     }
 
-    // ---------- OneDrive ----------
-
-    private fun oneDriveUpload(token: String, folder: String, image: MediaImage) {
-        val path = listOf(ROOT_NAME, folder, image.name).joinToString("/") { enc(it).replace("+", "%20") }
-        val session = request(
-            "POST", "https://graph.microsoft.com/v1.0/me/drive/root:/$path:/createUploadSession", token,
-            JSONObject().put("item", JSONObject().put("@microsoft.graph.conflictBehavior", "rename")),
-        ).getString("uploadUrl")
-        // De a partes (múltiplos de 320 KB), como pide OneDrive.
-        val size = image.sizeBytes
-        val input = resolver.openInputStream(image.uri) ?: throw IOException("No se pudo leer ${image.name}")
-        input.use { stream ->
-            val buffer = ByteArray(CHUNK)
-            var offset = 0L
-            while (offset < size) {
-                var n = 0
-                while (n < CHUNK) {
-                    val r = stream.read(buffer, n, CHUNK - n)
-                    if (r < 0) break
-                    n += r
-                }
-                if (n == 0) throw IOException("${image.name} terminó antes de lo esperado")
-                val conn = (URL(session).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "PUT"
-                    doOutput = true
-                    connectTimeout = 20_000
-                    readTimeout = 60_000
-                    setFixedLengthStreamingMode(n)
-                    setRequestProperty("Content-Range", "bytes $offset-${offset + n - 1}/$size")
-                }
-                try {
-                    conn.outputStream.use { it.write(buffer, 0, n) }
-                    check(conn)
-                } finally {
-                    conn.disconnect()
-                }
-                offset += n
-            }
-        }
-    }
-
     // ---------- HTTP ----------
 
     private class Unauthorized : IOException("401")
@@ -261,6 +220,5 @@ class CloudUploader(context: Context) {
         const val ROOT_NAME = "Anime Organizer"
         const val FOLDER = "application/vnd.google-apps.folder"
         const val PHOTOS_BATCH = 50
-        const val CHUNK = 320 * 1024 * 10
     }
 }
