@@ -126,7 +126,10 @@ class Organizer(private val app: Application) {
 
     /** Índice del buscador: etiquetas de cada imagen ya analizada. */
     private val tagIndex = TagIndex(app.filesDir)
+    /** Huellas de color de las imágenes, para no analizar las que no tienen el color buscado. */
+    private val colorIndex = com.animeorganizer.data.ColorIndex(app.filesDir)
     private val indexLoad = scope.async(Dispatchers.IO) {
+        colorIndex.load()
         tagIndex.load(TagVocab.get(app).signature)
         publishIndex()
         tagIndex
@@ -135,6 +138,12 @@ class Organizer(private val app: Application) {
 
     /** El índice del buscador, cuando terminó de leerse del disco. */
     suspend fun awaitIndex(): TagIndex = indexLoad.await()
+
+    /** Las huellas de color, cuando terminaron de leerse del disco. */
+    suspend fun awaitColors(): com.animeorganizer.data.ColorIndex {
+        indexLoad.await()
+        return colorIndex
+    }
 
     private fun publishIndex() =
         _state.update { it.copy(indexedCount = tagIndex.size, indexVersion = tagIndex.version) }
@@ -255,7 +264,7 @@ class Organizer(private val app: Application) {
     fun startScan() {
         val t = tagger ?: return showMessage("El reconocimiento todavía no está listo.")
         if (scanJob?.isActive == true) return
-        if (indexJob?.isActive == true) return showMessage("Esperá a que termine de preparar el buscador (o cancelalo).")
+        if (indexJob?.isActive == true) return showMessage("Esperá a que termine el análisis del buscador (o pausalo).")
         val settings = _state.value.settings
         if (settings.enabled.isEmpty()) return showMessage("Activá al menos un personaje en Configurar.")
 
@@ -328,11 +337,15 @@ class Organizer(private val app: Application) {
     /**
      * Analiza con la IA las imágenes que todavía no están en el índice del buscador
      * (todas las carpetas incluidas en Configurar, y la de Miku y Teto).
+     *
+     * Con [filter] (búsqueda de un personaje) solo se analizan las que tienen su color de pelo,
+     * igual que la búsqueda de Miku y Teto.
      */
-    fun startIndexing() {
+    fun startIndexing(quiet: Boolean = false, filter: com.animeorganizer.scan.ColorFilter? = null) {
         val t = tagger ?: return showMessage("El reconocimiento todavía no está listo.")
         if (indexJob?.isActive == true) return
         if (scanJob?.isActive == true) return showMessage("Esperá a que termine la búsqueda de Miku y Teto.")
+        indexCancelledByUser = false
         _state.update { it.copy(indexing = true, indexProgress = ScanProgress("Buscando imágenes…", 0, 0)) }
         runCatching { ScanService.start(app) }
         indexJob = scope.launch {
@@ -341,25 +354,35 @@ class Organizer(private val app: Application) {
                 val excluded = _state.value.settings.excludedFolders
                 val images = withContext(Dispatchers.IO) { MediaRepository.queryImages(app) }
                 // Lo borrado ya no ocupa lugar (si no se pudo leer la galería, no se toca nada).
-                if (images.isNotEmpty()) index.retain(images.mapTo(HashSet()) { it.cacheKey })
+                if (images.isNotEmpty()) {
+                    val keys = images.mapTo(HashSet()) { it.cacheKey }
+                    index.retain(keys)
+                    colorIndex.retain(keys)
+                }
                 val wanted = images.filter { MediaRepository.isInTarget(it) || !MediaRepository.isExcluded(it, excluded) }
-                val added = GalleryIndexer(app, t, index).run(
+                val added = GalleryIndexer(app, t, index, colorIndex, filter).run(
                     wanted,
                     onProgress = { p -> _state.update { it.copy(indexProgress = p) } },
                     onCheckpoint = {
                         index.save()
+                        colorIndex.save()
                         publishIndex()
                     },
                 )
-                showMessage(
-                    if (added == 0) "El buscador ya estaba al día." else "Buscador listo: ${added.grouped()} imágenes nuevas analizadas.",
-                )
+                if (!quiet) {
+                    showMessage(
+                        if (added == 0) "El buscador ya estaba al día." else "Buscador listo: ${added.grouped()} imágenes nuevas analizadas.",
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                showMessage("Error al preparar el buscador: ${e.message}")
+                showMessage("Error al analizar imágenes para el buscador: ${e.message}")
             } finally {
-                withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { index.save() }
+                withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                    index.save()
+                    colorIndex.save()
+                }
                 publishIndex()
                 _state.update { it.copy(indexing = false, indexProgress = null) }
             }
@@ -367,8 +390,14 @@ class Organizer(private val app: Application) {
     }
 
     fun cancelIndexing() {
+        if (indexJob?.isActive == true) indexCancelledByUser = true
         indexJob?.cancel()
     }
+
+    /** El último análisis para el buscador lo pausó el usuario (no se reanuda solo). */
+    @Volatile
+    var indexCancelledByUser = false
+        private set
 
     private fun onResult(result: ImageResult) {
         val candidate = synchronized(lock) {

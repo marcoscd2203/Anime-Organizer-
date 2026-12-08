@@ -1,4 +1,4 @@
-# Respaldo del chat y pendientes — 2026-12-06
+# Respaldo del chat y pendientes — 2026-12-07
 
 ## Hecho en esta sesión
 | Versión | Cambio | Estado |
@@ -11,7 +11,8 @@
 | 1.14 | Buscador de cualquier personaje o descripción: índice de etiquetas de la galería, consultas en español o por nombre que se convierten en etiquetas con Danbooru y traducción, mover resultados a una carpeta; elegir la carpeta principal donde quedan todas las imágenes organizadas | Publicada (PR #7) |
 | 1.15 | Android 11: mover sin avisos con "Acceso a todos los archivos"; Salir en medio de una búsqueda ya no cuenta como cierre inesperado; `AGENTS.md` queda en el repo | Publicada (PR #8) |
 | 1.16 | Búsquedas recientes en el buscador; una búsqueda nueva ya no se mezcla con la anterior si se escribe rápido (la puntuación va de a una y el indicador de "buscando" lo maneja la última); el buscador se identifica ante Danbooru con la versión real de la app | Publicada (PR #9) |
-| 1.17 | Búsqueda más precisa: si la IA reconoce al personaje, eso manda; los rasgos solo cuentan si coinciden mucho y no hay otro personaje claro; primero lo reconocido y después lo aproximado (≈); en imágenes de grupo los rasgos no cuentan (buscador y escaneo), para no confundir grupos como Roselia con Miku o Teto | En PR (#10) |
+| 1.17 | Búsqueda más precisa: si la IA reconoce al personaje, eso manda; los rasgos solo cuentan si coinciden mucho y no hay otro personaje claro; primero lo reconocido y después lo aproximado (≈); en imágenes de grupo los rasgos no cuentan (buscador y escaneo), para no confundir grupos como Roselia con Miku o Teto | Publicada (PR #10) |
+| 1.18 | El buscador ya no pide "preparar" antes: al buscar un personaje trae sus datos de internet, analiza solo las imágenes que faltan y muestra resultados a medida que avanza; botón "Organizar en carpeta nueva"; resultados separados en "La IA lo reconoce" y "Parecidas por rasgos"; marcar para eliminar (papelera) o subir directo a Google Drive, Google Fotos u OneDrive (o con "Compartir"); aviso instantáneo de versión nueva por ntfy.sh con la app abierta y revisión cada 15 minutos con la app cerrada; búsqueda de personajes con filtro de color como Miku y Teto (solo se analizan las imágenes con su color de pelo; las huellas de color quedan guardadas en `color_index.bin`); "Mis personajes": se agrega un personaje por nombre y se analizan solas las imágenes con su color de pelo, al agregarlo y cada vez que se abre la app | En PR #11 (falta unir) |
 
 ### Detalle de la 1.12
 - **Salir** (ícono de apagado en el encabezado, `ui/AppRoot.kt`):
@@ -35,13 +36,19 @@
 - [ ] **Pasar de 1.11 a 1.12.** Todavía usa el instalador viejo y puede fallar. Si falla, instalar la APK a mano desde la Release v1.12; desde ahí, las siguientes usan el instalador normal.
 - [ ] **Confirmar que el actualizador funciona** cuando salga la 1.13: debe aparecer la pantalla "¿Querés actualizar esta app?".
 - [ ] **Probar la 1.13:** volver a escanear y comprobar que solo se repasan las imágenes con indicios (no toda la galería) y que aparecen las etiquetas de versión (Snow Miku…) en Revisar.
-- [ ] **Probar la 1.14:** "Preparar el buscador", buscar un personaje que el modelo no conoce (por rasgos), una descripción en español y "sin" algo; mover resultados a una carpeta; elegir otra carpeta principal en Configurar y comprobar que Miku y Teto se mueven ahí.
+- [ ] **Probar la 1.14:** buscar un personaje que el modelo no conoce (por rasgos), una descripción en español y "sin" algo; mover resultados a una carpeta; elegir otra carpeta principal en Configurar y comprobar que Miku y Teto se mueven ahí.
 - [ ] **Probar el indicador de versión nueva** cuando salga la 1.14: ícono arriba, punto en Ajustes y aviso con "Descargar" (la búsqueda corre cada 30 minutos).
 - [ ] **Revisar la Papelera.** Comprobar si muestra imágenes que mandaron a la papelera otras apps; depende de lo que MediaStore deje leer.
 - [ ] **Revisar la memoria de escaneo al salir.** Probar **Salir** en medio de una búsqueda y comprobar que al volver no se pierde lo analizado ni aparece un aviso de cierre inesperado. En la 1.15, `Organizer.shutdown()` marca la búsqueda como terminada aunque el modelo no llegue a frenar en 8 s.
 - [ ] **Android 11 (1.15).** En un teléfono con Android 11, activar "Acceso a todos los archivos" desde el aviso de Organizar y comprobar que mover y deshacer ya no piden "Permitir". La papelera sigue pidiendo confirmación por bloque.
+- [ ] **Probar la 1.18:** con imágenes sin analizar, buscar un personaje y comprobar que el análisis arranca solo, que los resultados van apareciendo y que "Organizar en carpeta nueva" mueve las reconocidas a una carpeta con su nombre. Pausar y volver a buscar lo mismo debe retomar. Marcar imágenes y probar "Eliminar" (van a la papelera) y el botón de nube (Drive, Fotos y OneDrive directo; "Otra app" abre Compartir).
+- [ ] **Probar "Mis personajes" (1.18):** agregar un personaje por nombre (ej.: frieren) sin haber analizado la galería; tiene que avisar el color de pelo del filtro y arrancar el análisis solo. Al terminar, la tarjeta muestra cuántas reconoce; tocarlo abre los resultados. Pausar el análisis no debe reanudarse solo hasta volver a abrir la app o agregar otro personaje.
+- [ ] **Probar el filtro de color del buscador (1.18):** buscar un personaje de pelo llamativo (rosa, turquesa…) con imágenes sin analizar; el aviso debe decir "solo se miran las que tienen pelo …" y el progreso, cuántas se descartaron por color. Buscar después otro personaje: las ya descartadas por color no deben volver a abrirse. Personajes de pelo negro, blanco o castaño no filtran.
 - [ ] **Probar la 1.17:** buscar un personaje con parecidos (por ejemplo uno de pelo azul) y comprobar que arriba salen solo imágenes de ese personaje y que los ≈ van al final sin otros personajes conocidos. Comprobar que imágenes de grupo (Roselia) ya no salen como Miku ni Teto.
 - [ ] **Probar la 1.16:** buscar dos cosas seguidas rápido y comprobar que quedan los resultados de la última; que aparezcan las búsquedas recientes con el buscador vacío y que la X y "Borrar historial" funcionen.
+- [ ] **Probar el aviso instantáneo cuando salga la 1.19:** con la 1.18 instalada y la app abierta, la versión nueva debe aparecer segundos después de publicarse.
+- [ ] **Unir el PR #11 (1.18)** cuando se autorice: al unirlo se publica la Release v1.18.
+- [ ] **Registrar la app para la subida directa (código listo en 1.18).** Google: proyecto en Google Cloud con las APIs de Drive y Photos Library, pantalla de consentimiento (Externa, con tu cuenta como usuario de prueba) y cliente OAuth **Android** con el paquete `com.animeorganizer` y el SHA-1 de la firma (lo imprime el CI). No hay que pasar ningún ID. OneDrive: registro en Microsoft Entra (cuentas personales y de organización), plataforma "Aplicaciones móviles y de escritorio" con el URI `com.animeorganizer://onedrive`, y pasar el ID de cliente para ponerlo en `OneDriveAuth.CLIENT_ID`.
 - [x] **`AGENTS.md`**: ya está en el repo desde el PR #5.
 
 ## Cómo se trabaja (recordatorio)

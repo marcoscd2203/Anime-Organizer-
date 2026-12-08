@@ -1,4 +1,4 @@
-# Anime Organizer 1.17
+# Anime Organizer 1.18
 
 App Android (11 o superior) que encuentra imágenes de **Hatsune Miku** y **Kasane Teto** en el
 teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Teto`.
@@ -10,8 +10,27 @@ teléfono con inteligencia artificial local y las reúne en `Pictures/Miku y Tet
 ### Buscador (1.14)
 - Botón de lupa arriba o tarjeta "Abrir el buscador": encuentra **cualquier personaje o
   descripción** ("chica de pelo rosa con orejas de gato", "frieren", "genshin", "sin gafas").
-- **Preparar el buscador:** la IA analiza cada imagen una sola vez y guarda sus etiquetas; después
-  buscar es instantáneo y sin IA. Las imágenes nuevas se agregan con "Analizar N nuevas".
+- **Mis personajes (1.18):** en el buscador se agrega un personaje escribiendo su nombre. La app busca
+  sus rasgos en internet (Danbooru), arma el filtro con su color de pelo y analiza sola las imágenes de
+  ese color, sin analizar todo el teléfono antes. Cada vez que se abre la app sigue con las imágenes
+  nuevas y muestra cuántas reconoce de cada uno; tocar uno abre sus resultados para organizarlos.
+- **Buscar personajes con filtro de color (1.18):** como con Miku y Teto, al buscar un personaje la app
+  mira primero los colores de cada imagen y la IA analiza solo las que tienen su color de pelo (sacado
+  de sus datos de internet). La huella de color queda guardada: buscar otro personaje después descarta
+  al instante las imágenes que no corresponden, sin volver a abrirlas. En modo Exhaustivo se analiza todo.
+- **Aviso instantáneo de versión nueva (1.18):** al publicar una versión, GitHub manda un aviso por
+  ntfy.sh y la app abierta la busca en el momento. Con la app cerrada sigue revisando sola cada 15 minutos
+  y, al abrirla, detecta las versiones publicadas en las últimas 12 horas.
+- **Eliminar o subir a la nube (1.18):** en los resultados del buscador se marcan imágenes y se pueden
+  mandar a la papelera de Android o subir a la nube. Google Drive, Google Fotos y OneDrive suben directo
+  desde la app (la primera vez piden permiso a la cuenta) a «Anime Organizer/<búsqueda>» o al álbum
+  «Anime Organizer - <búsqueda>», con barra de progreso y botón para cancelar. "Otra app (Compartir)" usa
+  las apps instaladas (Mega, Dropbox…), hasta 500 por vez.
+- **Buscar y organizar (1.18):** no hace falta preparar nada antes. Se escribe el personaje, la app
+  trae sus datos de internet y, si hay imágenes que la IA todavía no miró, las analiza sola en segundo
+  plano; los resultados aparecen a medida que avanza. Al terminar, "Organizar en carpeta nueva" marca
+  las imágenes donde la IA reconoce al personaje y las mueve a una carpeta con su nombre. Cada imagen
+  se analiza una sola vez: las búsquedas siguientes son instantáneas.
 - **Sin saber etiquetas:** se escribe en español o con el nombre del personaje y la consulta se
   convierte sola en etiquetas: diccionario propio (colores, ropa, rasgos), autocompletado de
   **Danbooru** (personajes, series y alias) y traducción con **MyMemory** para lo demás. Si el

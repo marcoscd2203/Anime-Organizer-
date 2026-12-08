@@ -32,8 +32,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -47,6 +47,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Public
@@ -92,8 +94,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.outlined.PersonAdd
 import com.animeorganizer.AnimeOrganizerApp
 import com.animeorganizer.ModelStatus
+import com.animeorganizer.cloud.CloudDest
+import com.animeorganizer.cloud.GoogleAuth
+import com.animeorganizer.cloud.OneDriveAuth
 import com.animeorganizer.data.MediaImage
 import com.animeorganizer.data.MediaRepository
 import com.animeorganizer.data.SystemBatches
@@ -112,10 +118,12 @@ private val EXAMPLES = listOf(
 @Composable
 fun SearchScreen(onClose: () -> Unit) {
     val context = LocalContext.current
+    val activity = context.findActivity()
     val app = context.applicationContext as AnimeOrganizerApp
     val search = app.search
     val organizer = app.organizer
     val state by search.state.collectAsStateWithLifecycle()
+    val tracked by search.tracked.collectAsStateWithLifecycle()
     val org by organizer.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val focus = LocalFocusManager.current
@@ -173,23 +181,115 @@ fun SearchScreen(onClose: () -> Unit) {
     }
 
     // Mover: Android pide permiso en bloques (o lo aprueba solo con "Gestión de contenido multimedia").
-    var pending by remember { mutableStateOf<Pair<String, SystemBatches<MediaImage>>?>(null) }
+    // Carpeta de destino, o null para mandar a la papelera.
+    var pending by remember { mutableStateOf<Pair<String?, SystemBatches<MediaImage>>?>(null) }
     var nextBatch by remember { mutableStateOf<IntentSenderRequest?>(null) }
-    fun requestFor(b: SystemBatches<MediaImage>): IntentSenderRequest =
-        IntentSenderRequest.Builder(MediaStore.createWriteRequest(context.contentResolver, b.current()!!).intentSender).build()
+    var askTrash by remember { mutableStateOf(false) }
+    fun requestFor(b: SystemBatches<MediaImage>, trash: Boolean): IntentSenderRequest {
+        val uris = b.current()!!
+        val request = if (trash) MediaRepository.trashRequest(context, uris)
+        else MediaStore.createWriteRequest(context.contentResolver, uris)
+        return IntentSenderRequest.Builder(request.intentSender).build()
+    }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
         val (name, b) = pending ?: return@rememberLauncherForActivityResult
         if (b.onResult(res.resultCode == Activity.RESULT_OK)) {
-            nextBatch = requestFor(b)
+            nextBatch = requestFor(b, trash = name == null)
             return@rememberLauncherForActivityResult
         }
         pending = null
         if (b.granted.isEmpty()) {
             organizer.showMessage("Operación cancelada.")
+        } else if (name == null) {
+            // Android ya las mandó a la papelera al aceptar cada bloque.
+            search.trashed(b.granted.size)
+            selected = emptySet()
         } else {
             search.move(b.granted.toList(), name)
             selected = emptySet()
         }
+    }
+    fun startTrash() {
+        val images = search.imagesFor(selected)
+        if (images.isEmpty()) return
+        val b = SystemBatches(images) { it.uri }
+        if (b.total > 1 && !MediaRepository.canManageMedia(context)) {
+            organizer.showMessage("Android va a pedir confirmación ${b.total} veces (de a ${SystemBatches.SIZE}).")
+        }
+        pending = null to b
+        launcher.launch(requestFor(b, trash = true))
+    }
+    // Subida directa: Google pide permiso con su propia pantalla la primera vez.
+    var askCloud by remember { mutableStateOf(false) }
+    var googleFor by remember { mutableStateOf<Pair<CloudDest, List<MediaImage>>?>(null) }
+    fun googleUpload(dest: CloudDest, images: List<MediaImage>, token: String) {
+        search.upload(dest, images) { token }
+        selected = emptySet()
+    }
+    val googleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        val (dest, images) = googleFor ?: return@rememberLauncherForActivityResult
+        googleFor = null
+        val token = activity?.let { a -> runCatching { GoogleAuth.fromIntent(a, res.data).accessToken }.getOrNull() }
+        if (res.resultCode != Activity.RESULT_OK || token == null) {
+            organizer.showMessage("No se dio permiso para ${dest.label}.")
+        } else {
+            googleUpload(dest, images, token)
+        }
+    }
+    fun uploadTo(dest: CloudDest) {
+        val images = search.imagesFor(selected)
+        if (images.isEmpty()) return
+        val a = activity ?: return
+        when (dest) {
+            CloudDest.ONEDRIVE -> {
+                if (!OneDriveAuth.configured) {
+                    organizer.showMessage("OneDrive todavía no está configurado en esta versión.")
+                } else if (search.uploadOneDrive(images)) {
+                    selected = emptySet()
+                } else {
+                    runCatching { context.startActivity(OneDriveAuth.loginIntent(context)) }
+                        .onSuccess { selected = emptySet() }
+                        .onFailure { organizer.showMessage("No hay navegador para iniciar sesión en Microsoft.") }
+                }
+            }
+            else -> GoogleAuth.request(a, dest)
+                .addOnSuccessListener { r ->
+                    val pi = r.pendingIntent
+                    val token = r.accessToken
+                    if (r.hasResolution() && pi != null) {
+                        googleFor = dest to images
+                        googleLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                    } else if (token != null) {
+                        googleUpload(dest, images, token)
+                    } else {
+                        organizer.showMessage("Google no dio permiso para ${dest.label}.")
+                    }
+                }
+                .addOnFailureListener { e ->
+                    organizer.showMessage("No se pudo conectar con Google: ${e.message}")
+                }
+        }
+    }
+
+    // Otra nube: Android ofrece las apps instaladas (Dropbox, MEGA, Terabox…).
+    fun shareToCloud() {
+        val uris = search.imagesFor(selected).map { it.uri }
+        if (uris.isEmpty()) return
+        if (uris.size > MAX_SHARE) {
+            organizer.showMessage("Se pueden subir hasta $MAX_SHARE imágenes a la vez: marcá menos.")
+            return
+        }
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "image/*"
+            putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, ArrayList(uris))
+            clipData = android.content.ClipData.newRawUri(null, uris.first()).also { clip ->
+                uris.drop(1).forEach { clip.addItem(android.content.ClipData.Item(it)) }
+            }
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            context.startActivity(android.content.Intent.createChooser(send, "Subir ${uris.size} imágenes a la nube"))
+        }.onFailure { organizer.showMessage("No hay ninguna app de nube instalada (Google Drive, Google Fotos, OneDrive…).") }
     }
     LaunchedEffect(nextBatch) {
         nextBatch?.let { launcher.launch(it) }
@@ -229,11 +329,58 @@ fun SearchScreen(onClose: () -> Unit) {
                             organizer.showMessage("Android va a pedir confirmación ${b.total} veces (de a ${SystemBatches.SIZE}).")
                         }
                         pending = folder to b
-                        launcher.launch(requestFor(b))
+                        launcher.launch(requestFor(b, trash = false))
                     },
                 ) { Text("Mover") }
             },
             dismissButton = { TextButton(onClick = { askFolder = false }) { Text("Cancelar") } },
+        )
+    }
+
+    if (askCloud) {
+        AlertDialog(
+            onDismissRequest = { askCloud = false },
+            icon = { Icon(Icons.Outlined.CloudUpload, null) },
+            title = { Text("Subir ${selected.size.grouped()} imágenes") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Hint("Quedan en «Anime Organizer/${search.suggestedFolder().ifEmpty { "Búsqueda" }}».")
+                    CloudDest.entries.forEach { dest ->
+                        TextButton(
+                            onClick = {
+                                askCloud = false
+                                uploadTo(dest)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(dest.label, modifier = Modifier.fillMaxWidth()) }
+                    }
+                    TextButton(
+                        onClick = {
+                            askCloud = false
+                            shareToCloud()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Otra app (Compartir)", modifier = Modifier.fillMaxWidth()) }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { askCloud = false }) { Text("Cancelar") } },
+        )
+    }
+
+    if (askTrash) {
+        AlertDialog(
+            onDismissRequest = { askTrash = false },
+            icon = { Icon(Icons.Outlined.Delete, null) },
+            title = { Text("Eliminar ${selected.size.grouped()} imágenes") },
+            text = { Text("Van a la papelera de Android: se pueden recuperar unos 30 días.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    askTrash = false
+                    startTrash()
+                }) { Text("Eliminar") }
+            },
+            dismissButton = { TextButton(onClick = { askTrash = false }) { Text("Cancelar") } },
         )
     }
 
@@ -278,7 +425,43 @@ fun SearchScreen(onClose: () -> Unit) {
         },
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (selected.isNotEmpty() || state.moving) {
+            val canOrganize = !results.isNullOrEmpty() && selected.isEmpty() && !state.moving && !state.busy
+            if (canOrganize) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shadowElevation = 12.dp,
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        // Se marcan las que la IA reconoce; las parecidas (≈) se agregan a mano.
+                        val sure = results.orEmpty().filter { !it.approx }.ifEmpty { results.orEmpty() }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    selected = sure.mapTo(HashSet()) { it.image.uri }
+                                    folder = search.suggestedFolder()
+                                    askFolder = true
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Filled.CreateNewFolder, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Organizar ${sure.size.grouped()}")
+                            }
+                            // Marcar para eliminar o subir a la nube.
+                            OutlinedButton(onClick = { selected = sure.mapTo(HashSet()) { it.image.uri } }) {
+                                Text("Marcar")
+                            }
+                        }
+                        if (state.analyzing || org.indexing) {
+                            Hint("Todavía se están analizando imágenes: pueden aparecer más.")
+                        }
+                    }
+                }
+            } else if (selected.isNotEmpty() || state.moving) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     shadowElevation = 12.dp,
@@ -293,7 +476,15 @@ fun SearchScreen(onClose: () -> Unit) {
                             CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                             Text("Moviendo…", Modifier.weight(1f))
                         } else {
-                            OutlinedButton(onClick = { selected = emptySet() }) { Text("Desmarcar") }
+                            IconButton(onClick = { selected = emptySet() }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Desmarcar")
+                            }
+                            IconButton(onClick = { askTrash = true }) {
+                                Icon(Icons.Outlined.Delete, contentDescription = "Eliminar")
+                            }
+                            IconButton(onClick = { askCloud = true }, enabled = state.upload == null) {
+                                Icon(Icons.Outlined.CloudUpload, contentDescription = "Subir a la nube")
+                            }
                             Button(
                                 onClick = {
                                     folder = search.suggestedFolder()
@@ -303,7 +494,7 @@ fun SearchScreen(onClose: () -> Unit) {
                             ) {
                                 Icon(Icons.Filled.CreateNewFolder, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Mover ${selected.size.grouped()} a carpeta")
+                                Text("Mover ${selected.size.grouped()}")
                             }
                         }
                     }
@@ -360,15 +551,42 @@ fun SearchScreen(onClose: () -> Unit) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             state.chips.forEachIndexed { i, chip -> TermChip(chip) { search.removeChip(i) } }
                         }
+                        val isCharacter = state.chips.any {
+                            !it.exclude && (it.kind == Term.Kind.CHARACTER || it.kind == Term.Kind.TRAITS)
+                        }
+                        if (isCharacter && !state.busy && tracked.none { it.query.equals(state.query, ignoreCase = true) }) {
+                            OutlinedButton(onClick = { search.addCharacter(state.query) }) {
+                                Icon(Icons.Outlined.PersonAdd, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Agregar a Mis personajes")
+                            }
+                        }
+                    }
+                    state.upload?.let { u ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LinearProgressIndicator(
+                                progress = { if (u.total == 0) 0f else u.done.toFloat() / u.total },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "Subiendo a ${u.dest.label}: ${u.done.grouped()} de ${u.total.grouped()}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = search::cancelUpload) { Text("Cancelar") }
+                            }
+                        }
                     }
                     IndexStatus(
+                        searching = results != null,
                         indexing = org.indexing,
                         progress = org.indexProgress,
                         pending = state.pending,
-                        indexed = org.indexedCount,
+                        filterColors = state.filterColors,
                         modelReady = org.model is ModelStatus.Ready,
                         scanning = org.scanning,
-                        onStart = organizer::startIndexing,
+                        onStart = search::analyzeNow,
                         onCancel = organizer::cancelIndexing,
                     )
                 }
@@ -377,6 +595,13 @@ fun SearchScreen(onClose: () -> Unit) {
             when {
                 results == null -> item(span = { GridItemSpan(maxLineSpan) }, key = "help") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MyCharacters(
+                            tracked = tracked,
+                            busy = state.busy,
+                            onAdd = search::addCharacter,
+                            onOpen = { runSearch(it) },
+                            onRemove = search::removeCharacter,
+                        )
                         if (state.recent.isNotEmpty()) {
                             RecentSearches(
                                 recent = state.recent,
@@ -392,8 +617,10 @@ fun SearchScreen(onClose: () -> Unit) {
                     Box(Modifier.height(320.dp)) {
                         EmptyState(
                             "Sin resultados",
-                            if (org.indexedCount == 0) {
-                                "Primero hay que preparar el buscador: la IA analiza cada imagen una sola vez."
+                            if (org.indexing || state.analyzing) {
+                                "La IA está mirando tus imágenes; los resultados aparecen a medida que avanza."
+                            } else if (state.pending > 0) {
+                                "Quedan imágenes sin analizar: tocá «Seguir analizando»."
                             } else {
                                 "Probá con menos condiciones o con otras palabras. Tocá una ficha para quitarla."
                             },
@@ -401,7 +628,7 @@ fun SearchScreen(onClose: () -> Unit) {
                         )
                     }
                 }
-                else -> itemsIndexed(results, key = { _, it -> it.image.uri.toString() }) { index, hit ->
+                else -> resultItems(results) { index, hit ->
                     ResultTile(
                         hit = hit,
                         checked = hit.image.uri in selected,
@@ -424,6 +651,44 @@ fun SearchScreen(onClose: () -> Unit) {
             }
         }
     }
+}
+
+private const val MAX_SHARE = 500
+
+/**
+ * Resultados en dos grupos, como en el escaneo de Miku y Teto: primero las que
+ * la IA reconoce directamente y después las parecidas por rasgos. Los resultados
+ * ya vienen ordenados así, por eso el índice coincide con el del visor.
+ */
+private fun LazyGridScope.resultItems(
+    results: List<SearchController.Hit>,
+    tile: @Composable (index: Int, hit: SearchController.Hit) -> Unit,
+) {
+    val exact = results.count { !it.approx }
+    val similar = results.size - exact
+    if (exact > 0) {
+        item(span = { GridItemSpan(maxLineSpan) }, key = "head-exact") {
+            SectionHeader("La IA lo reconoce", exact)
+        }
+    }
+    results.forEachIndexed { index, hit ->
+        if (index == exact && similar > 0) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "head-similar") {
+                SectionHeader("Parecidas por rasgos", similar)
+            }
+        }
+        item(key = hit.image.uri.toString()) { tile(index, hit) }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String, count: Int) {
+    Text(
+        "$title (${count.grouped()})",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+    )
 }
 
 @Composable
@@ -469,24 +734,32 @@ private fun TermChip(chip: SearchController.Chip, onRemove: () -> Unit) {
 
 @Composable
 private fun IndexStatus(
+    searching: Boolean,
     indexing: Boolean,
     progress: com.animeorganizer.data.ScanProgress?,
     pending: Int,
-    indexed: Int,
+    filterColors: List<String>,
     modelReady: Boolean,
     scanning: Boolean,
     onStart: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val colorNote = if (searching && filterColors.isNotEmpty()) {
+        " Como con Miku y Teto, solo se miran las que tienen pelo " + filterColors.joinToString(" y ") + "."
+    } else {
+        ""
+    }
     when {
-        indexing -> SectionCard(title = "Preparando el buscador", icon = Icons.Outlined.TravelExplore) {
+        indexing -> SectionCard(title = "Analizando tus imágenes", icon = Icons.Outlined.TravelExplore) {
             val p = progress
             if (p != null && p.total > 0) {
                 LinearProgressIndicator(progress = { p.done.toFloat() / p.total }, modifier = Modifier.fillMaxWidth())
                 Hint(
                     "${p.done.grouped()} de ${p.total.grouped()} imágenes" +
                         (p.etaSeconds?.let { " · faltan ~${formatDuration(it)}" } ?: "") +
-                        ". Los resultados aparecen a medida que avanza.",
+                        (if (searching) ". Los resultados aparecen a medida que avanza." else ".") +
+                        (if (p.skippedByFilter > 0) " ${p.skippedByFilter.grouped()} descartadas por color." else "") +
+                        colorNote,
                 )
             } else {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -496,16 +769,19 @@ private fun IndexStatus(
         }
         pending > 0 -> Banner(
             icon = Icons.Outlined.Info,
-            text = (if (indexed == 0) "Para buscar, la IA tiene que mirar cada imagen una vez " else "Hay imágenes nuevas sin analizar ") +
-                "(${pending.grouped()}). Se hace en segundo plano y queda guardado.",
+            text = if (searching) {
+                "Faltan ${pending.grouped()} imágenes por analizar para esta búsqueda. Se hace en segundo plano y queda guardado." + colorNote
+            } else {
+                "Hay ${pending.grouped()} imágenes sin analizar. Se analizan solas al buscar, o podés adelantarlo ahora."
+            },
             action = {
                 Button(onClick = onStart, enabled = modelReady && !scanning) {
                     Text(
                         when {
                             !modelReady -> "Cargando la IA…"
                             scanning -> "Esperá a que termine la búsqueda de Miku y Teto"
-                            indexed == 0 -> "Preparar el buscador"
-                            else -> "Analizar ${pending.grouped()} nuevas"
+                            searching -> "Seguir analizando"
+                            else -> "Analizar ahora"
                         },
                     )
                 }
@@ -540,6 +816,82 @@ private fun RecentSearches(
             }
         }
         TextButton(onClick = onClear) { Text("Borrar historial") }
+    }
+}
+
+/**
+ * «Mis personajes»: se agregan con el nombre; los rasgos y el color de pelo salen de internet
+ * y la app analiza sola las imágenes con ese color, como hace con Miku y Teto.
+ */
+@Composable
+private fun MyCharacters(
+    tracked: List<SearchController.Tracked>,
+    busy: Boolean,
+    onAdd: (String) -> Unit,
+    onOpen: (String) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf("") }
+    SectionCard(
+        title = "Mis personajes",
+        icon = Icons.Outlined.PersonAdd,
+        subtitle = "Se buscan solos, como Miku y Teto: con los rasgos de internet y su color de pelo",
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Nombre (ej.: frieren)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        if (name.isNotBlank() && !busy) {
+                            onAdd(name)
+                            name = ""
+                        }
+                    }),
+                )
+                Button(
+                    onClick = {
+                        onAdd(name)
+                        name = ""
+                    },
+                    enabled = name.isNotBlank() && !busy,
+                ) { Text("Agregar") }
+            }
+            if (tracked.isEmpty()) {
+                Hint(
+                    "Escribí el nombre de un personaje: se buscan sus rasgos en internet, se arma el filtro " +
+                        "con su color de pelo y se analizan solas las imágenes de ese color, sin analizar todo el teléfono.",
+                )
+            }
+            tracked.forEach { t ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onOpen(t.query) }
+                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(t.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        val found = t.found?.let { n ->
+                            "${n.grouped()} reconocidas" + if (t.similar > 0) " · ${t.similar.grouped()} parecidas" else ""
+                        } ?: "Contando…"
+                        val color = if (t.colors.isEmpty()) "sin filtro de color" else "pelo " + t.colors.joinToString(" y ")
+                        val pending = if (t.pending > 0) " · faltan ${t.pending.grouped()}" else ""
+                        Text(
+                            "$found · $color$pending",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { onRemove(t.query) }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Quitar de Mis personajes")
+                    }
+                }
+            }
+        }
     }
 }
 

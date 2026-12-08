@@ -112,7 +112,7 @@ class ScanService : Service() {
         val p = state.indexProgress
         return NotificationCompat.Builder(this, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle("Preparando el buscador…")
+            .setContentTitle("Analizando imágenes para el buscador…")
             .setContentText(
                 if (p != null && p.total > 0) {
                     "${p.done} de ${p.total} imágenes" + (p.etaSeconds?.let { " · faltan ~${formatEta(it)}" } ?: "")

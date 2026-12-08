@@ -3,6 +3,7 @@ package com.animeorganizer.scan
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
+import com.animeorganizer.data.ColorIndex
 import com.animeorganizer.data.MediaImage
 import com.animeorganizer.data.ScanProgress
 import com.animeorganizer.data.TagIndex
@@ -20,8 +21,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Analiza con la IA las imágenes de la galería que todavía no están en el índice del buscador.
- * A diferencia de la búsqueda de Miku y Teto, no hay filtro de color: el buscador sirve para
- * cualquier personaje o descripción, así que cada imagen se analiza una vez y queda guardada.
+ *
+ * Como la búsqueda de Miku y Teto, puede usar un filtro de color ([ColorFilter]): si se busca
+ * un personaje de pelo turquesa, solo se analizan las imágenes con turquesa. La huella de color
+ * de cada imagen queda guardada en [ColorIndex], así otro personaje se descarta sin abrirla.
  *
  * Igual que la búsqueda: mientras la IA analiza un lote, otros hilos preparan las siguientes
  * miniaturas; se guarda cada pocos segundos; y si una imagen cierra la app, al volver se
@@ -31,12 +34,14 @@ class GalleryIndexer(
     context: Context,
     private val tagger: Tagger,
     private val index: TagIndex,
+    private val colors: ColorIndex,
+    private val filter: ColorFilter? = null,
 ) {
     private val resolver = context.contentResolver
     private val inflightFile = File(context.filesDir, "index_inflight.txt")
     private val inflight = LinkedHashSet<String>()
 
-    private class Item(val image: MediaImage, val bitmap: Bitmap?)
+    private class Item(val image: MediaImage, val bitmap: Bitmap?, val filtered: Boolean = false)
 
     /** Devuelve cuántas imágenes se agregaron al índice. */
     suspend fun run(
@@ -54,7 +59,10 @@ class GalleryIndexer(
             keys.toSet()
         }
 
-        val todo = images.filter { it.cacheKey !in index }
+        // Las que ya se sabe que no tienen el color buscado ni se abren.
+        val todo = images.filter { img ->
+            img.cacheKey !in index && (filter == null || colors[img.cacheKey]?.let(filter::passes) != false)
+        }
         val (later, main) = todo.partition { it.cacheKey in suspects }
         val total = todo.size
         val batch = tagger.batch
@@ -62,6 +70,7 @@ class GalleryIndexer(
         val next = AtomicInteger(0)
         var done = 0
         var added = 0
+        var skipped = 0
         var sinceCheckpoint = 0
         val start = SystemClock.elapsedRealtime()
         var lastCheckpoint = start
@@ -80,12 +89,13 @@ class GalleryIndexer(
                 val rate = if (seconds > 2f && done > 0) done / seconds else null
                 onProgress(
                     ScanProgress(
-                        phase = "Preparando el buscador",
+                        phase = "Analizando imágenes para el buscador",
                         done = done,
                         total = total,
                         etaSeconds = rate?.let { ((total - done) / it).toLong() },
                         perSecond = rate,
                         analyzedByAi = added,
+                        skippedByFilter = skipped,
                     ),
                 )
             }
@@ -93,7 +103,8 @@ class GalleryIndexer(
 
         fun analyze(items: List<Item>, alone: Boolean) {
             val ok = items.filter { it.bitmap != null }
-            items.filter { it.bitmap == null }.forEach { index.putEmpty(it.image.cacheKey) }
+            skipped += items.count { it.filtered }
+            items.filter { it.bitmap == null && !it.filtered }.forEach { index.putEmpty(it.image.cacheKey) }
             if (ok.isNotEmpty()) {
                 val keys = ok.map { it.image.cacheKey }
                 begin(keys, alone)
@@ -174,7 +185,15 @@ class GalleryIndexer(
         val key = listOf(image.cacheKey)
         begin(key, alone)
         return try {
-            Item(image, ImageTools.loadPreview(resolver, image.uri, PREVIEW_SIDE))
+            val bitmap = ImageTools.loadPreview(resolver, image.uri, PREVIEW_SIDE)
+            val signature = runCatching { ColorFilter.signature(bitmap) }.getOrNull()
+            if (signature != null) colors.put(image.cacheKey, signature)
+            if (signature != null && filter != null && !filter.passes(signature)) {
+                bitmap.recycle()
+                Item(image, null, filtered = true) // No tiene el color buscado: la IA no la mira.
+            } else {
+                Item(image, bitmap)
+            }
         } catch (e: Throwable) {
             Item(image, null) // Dañada, sin permiso o formato raro.
         } finally {
