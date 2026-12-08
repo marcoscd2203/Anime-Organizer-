@@ -49,7 +49,8 @@
 - [ ] **Probar la 1.16:** buscar dos cosas seguidas rápido y comprobar que quedan los resultados de la última; que aparezcan las búsquedas recientes con el buscador vacío y que la X y "Borrar historial" funcionen.
 - [ ] **Probar el aviso instantáneo cuando salga la 1.19:** con la 1.18 instalada y la app abierta, la versión nueva debe aparecer segundos después de publicarse.
 - [ ] **Probar OneDrive (1.19):** con la app de OneDrive instalada y la cuenta abierta, marcar imágenes en el buscador y elegir OneDrive; tiene que abrirse OneDrive para elegir la carpeta y subirlas. Sin la app de OneDrive instalada, debe avisarlo.
-- [ ] **Registrar la app en Google para la subida directa a Drive y Fotos (código listo desde la 1.18).** Proyecto en Google Cloud con las APIs de Drive y Photos Library, pantalla de consentimiento (Externa, con tu cuenta como usuario de prueba) y cliente OAuth **Android** con el paquete `com.animeorganizer` y el SHA-1 de la firma (lo imprime el CI). No hay que pasar ningún ID. Sin esto, Drive y Fotos no suben.
+- [ ] **Probar Drive y Fotos en el teléfono:** al pedir permiso por primera vez hay que elegir la cuenta cargada como usuario de prueba; otra cuenta la rechaza Google mientras la app esté en modo Prueba (o se agrega como usuario de prueba en Google Auth Platform → Público).
+- [x] **Registrar la app en Google (verificado el 2026-12-08):** proyecto `anime-organizer-517022` con Google Drive API y Photos Library API activadas; pantalla de consentimiento Externa en modo Prueba con 1 usuario de prueba; cliente OAuth **Android** con el paquete `com.animeorganizer` y el SHA-1 `75:7C:21:1C:89:6B:99:25:CF:C6:74:60:00:09:CB:9F:1E:77:63:FD`, igual al de la firma del CI.
 - [x] **Unir el PR #11 (1.18):** unido, Release v1.18 publicada.
 - [x] **Registro en Microsoft Entra:** ya no hace falta desde la 1.19 (OneDrive usa su propia app).
 - [x] **`AGENTS.md`**: ya está en el repo desde el PR #5.
