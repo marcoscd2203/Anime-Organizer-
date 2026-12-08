@@ -1,4 +1,4 @@
-# Respaldo del chat y pendientes — 2026-12-07
+# Respaldo del chat y pendientes — 2026-12-08
 
 ## Hecho en esta sesión
 | Versión | Cambio | Estado |
@@ -12,7 +12,8 @@
 | 1.15 | Android 11: mover sin avisos con "Acceso a todos los archivos"; Salir en medio de una búsqueda ya no cuenta como cierre inesperado; `AGENTS.md` queda en el repo | Publicada (PR #8) |
 | 1.16 | Búsquedas recientes en el buscador; una búsqueda nueva ya no se mezcla con la anterior si se escribe rápido (la puntuación va de a una y el indicador de "buscando" lo maneja la última); el buscador se identifica ante Danbooru con la versión real de la app | Publicada (PR #9) |
 | 1.17 | Búsqueda más precisa: si la IA reconoce al personaje, eso manda; los rasgos solo cuentan si coinciden mucho y no hay otro personaje claro; primero lo reconocido y después lo aproximado (≈); en imágenes de grupo los rasgos no cuentan (buscador y escaneo), para no confundir grupos como Roselia con Miku o Teto | Publicada (PR #10) |
-| 1.18 | El buscador ya no pide "preparar" antes: al buscar un personaje trae sus datos de internet, analiza solo las imágenes que faltan y muestra resultados a medida que avanza; botón "Organizar en carpeta nueva"; resultados separados en "La IA lo reconoce" y "Parecidas por rasgos"; marcar para eliminar (papelera) o subir directo a Google Drive, Google Fotos u OneDrive (o con "Compartir"); aviso instantáneo de versión nueva por ntfy.sh con la app abierta y revisión cada 15 minutos con la app cerrada; búsqueda de personajes con filtro de color como Miku y Teto (solo se analizan las imágenes con su color de pelo; las huellas de color quedan guardadas en `color_index.bin`); "Mis personajes": se agrega un personaje por nombre y se analizan solas las imágenes con su color de pelo, al agregarlo y cada vez que se abre la app | En PR #11 (falta unir) |
+| 1.18 | El buscador ya no pide "preparar" antes: al buscar un personaje trae sus datos de internet, analiza solo las imágenes que faltan y muestra resultados a medida que avanza; botón "Organizar en carpeta nueva"; resultados separados en "La IA lo reconoce" y "Parecidas por rasgos"; marcar para eliminar (papelera) o subir directo a Google Drive, Google Fotos u OneDrive (o con "Compartir"); aviso instantáneo de versión nueva por ntfy.sh con la app abierta y revisión cada 15 minutos con la app cerrada; búsqueda de personajes con filtro de color como Miku y Teto (solo se analizan las imágenes con su color de pelo; las huellas de color quedan guardadas en `color_index.bin`); "Mis personajes": se agrega un personaje por nombre y se analizan solas las imágenes con su color de pelo, al agregarlo y cada vez que se abre la app | Publicada (PR #11) |
+| 1.19 | OneDrive ya no usa el inicio de sesión de Microsoft (OAuth), que exigía registrar la app en Microsoft Entra: las imágenes se entregan a la app de OneDrive del teléfono, que ya tiene la cuenta abierta, y ahí se elige la carpeta. Drive y Fotos siguen subiendo directo | Publicada (PR #12) |
 
 ### Detalle de la 1.12
 - **Salir** (ícono de apagado en el encabezado, `ui/AppRoot.kt`):
@@ -47,8 +48,10 @@
 - [ ] **Probar la 1.17:** buscar un personaje con parecidos (por ejemplo uno de pelo azul) y comprobar que arriba salen solo imágenes de ese personaje y que los ≈ van al final sin otros personajes conocidos. Comprobar que imágenes de grupo (Roselia) ya no salen como Miku ni Teto.
 - [ ] **Probar la 1.16:** buscar dos cosas seguidas rápido y comprobar que quedan los resultados de la última; que aparezcan las búsquedas recientes con el buscador vacío y que la X y "Borrar historial" funcionen.
 - [ ] **Probar el aviso instantáneo cuando salga la 1.19:** con la 1.18 instalada y la app abierta, la versión nueva debe aparecer segundos después de publicarse.
-- [ ] **Unir el PR #11 (1.18)** cuando se autorice: al unirlo se publica la Release v1.18.
-- [ ] **Registrar la app para la subida directa (código listo en 1.18).** Google: proyecto en Google Cloud con las APIs de Drive y Photos Library, pantalla de consentimiento (Externa, con tu cuenta como usuario de prueba) y cliente OAuth **Android** con el paquete `com.animeorganizer` y el SHA-1 de la firma (lo imprime el CI). No hay que pasar ningún ID. OneDrive: registro en Microsoft Entra (cuentas personales y de organización), plataforma "Aplicaciones móviles y de escritorio" con el URI `com.animeorganizer://onedrive`, y pasar el ID de cliente para ponerlo en `OneDriveAuth.CLIENT_ID`.
+- [ ] **Probar OneDrive (1.19):** con la app de OneDrive instalada y la cuenta abierta, marcar imágenes en el buscador y elegir OneDrive; tiene que abrirse OneDrive para elegir la carpeta y subirlas. Sin la app de OneDrive instalada, debe avisarlo.
+- [ ] **Registrar la app en Google para la subida directa a Drive y Fotos (código listo desde la 1.18).** Proyecto en Google Cloud con las APIs de Drive y Photos Library, pantalla de consentimiento (Externa, con tu cuenta como usuario de prueba) y cliente OAuth **Android** con el paquete `com.animeorganizer` y el SHA-1 de la firma (lo imprime el CI). No hay que pasar ningún ID. Sin esto, Drive y Fotos no suben.
+- [x] **Unir el PR #11 (1.18):** unido, Release v1.18 publicada.
+- [x] **Registro en Microsoft Entra:** ya no hace falta desde la 1.19 (OneDrive usa su propia app).
 - [x] **`AGENTS.md`**: ya está en el repo desde el PR #5.
 
 ## Cómo se trabaja (recordatorio)
