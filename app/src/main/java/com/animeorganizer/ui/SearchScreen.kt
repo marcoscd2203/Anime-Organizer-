@@ -235,33 +235,6 @@ fun SearchScreen(onClose: () -> Unit) {
             googleUpload(dest, images, token)
         }
     }
-    fun uploadTo(dest: CloudDest) {
-        val images = search.imagesFor(selected)
-        if (images.isEmpty()) return
-        val a = activity ?: return
-        when (dest) {
-            // OneDrive: se le entregan a su app, que ya tiene la cuenta abierta (no hace falta
-            // registrar la app en Microsoft). Ahí se elige la carpeta.
-            CloudDest.ONEDRIVE -> shareToCloud(ONEDRIVE_PACKAGE)
-            else -> GoogleAuth.request(a, dest)
-                .addOnSuccessListener { r ->
-                    val pi = r.pendingIntent
-                    val token = r.accessToken
-                    if (r.hasResolution() && pi != null) {
-                        googleFor = dest to images
-                        googleLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
-                    } else if (token != null) {
-                        googleUpload(dest, images, token)
-                    } else {
-                        organizer.showMessage("Google no dio permiso para ${dest.label}.")
-                    }
-                }
-                .addOnFailureListener { e ->
-                    organizer.showMessage("No se pudo conectar con Google: ${e.message}")
-                }
-        }
-    }
-
     // Otra nube: Android ofrece las apps instaladas (Dropbox, MEGA, Terabox…).
     // Con [app], va directo a esa app.
     fun shareToCloud(app: String? = null) {
@@ -293,6 +266,33 @@ fun SearchScreen(onClose: () -> Unit) {
             )
         }
     }
+    fun uploadTo(dest: CloudDest) {
+        val images = search.imagesFor(selected)
+        if (images.isEmpty()) return
+        val a = activity ?: return
+        when (dest) {
+            // OneDrive: se le entregan a su app, que ya tiene la cuenta abierta (no hace falta
+            // registrar la app en Microsoft). Ahí se elige la carpeta.
+            CloudDest.ONEDRIVE -> shareToCloud(ONEDRIVE_PACKAGE)
+            else -> GoogleAuth.request(a, dest)
+                .addOnSuccessListener { r ->
+                    val pi = r.pendingIntent
+                    val token = r.accessToken
+                    if (r.hasResolution() && pi != null) {
+                        googleFor = dest to images
+                        googleLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                    } else if (token != null) {
+                        googleUpload(dest, images, token)
+                    } else {
+                        organizer.showMessage("Google no dio permiso para ${dest.label}.")
+                    }
+                }
+                .addOnFailureListener { e ->
+                    organizer.showMessage("No se pudo conectar con Google: ${e.message}")
+                }
+        }
+    }
+
     LaunchedEffect(nextBatch) {
         nextBatch?.let { launcher.launch(it) }
         nextBatch = null
