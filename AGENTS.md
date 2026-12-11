@@ -27,4 +27,4 @@ con el modelo WD v1.4 ConvNext v2 (ONNX Runtime) en el teléfono. Detalle funcio
 
 ## Estilo
 - Textos de la interfaz y documentación en español.
-- Código en `app/src/main/java/com/animeorganizer/` (`data/`, `ml/`, `scan/`, `ui/`, `update/`).
+- Código en `app/src/main/java/com/animeorganizer/` (`cloud/`, `data/`, `ml/`, `scan/`, `search/`, `ui/`, `update/`).
