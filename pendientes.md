@@ -1,4 +1,4 @@
-# Respaldo del chat y pendientes — 2026-12-08
+# Respaldo del chat y pendientes — 2026-12-11
 
 ## Hecho en esta sesión
 | Versión | Cambio | Estado |
@@ -53,6 +53,9 @@
 - [x] **Registrar la app en Google (verificado el 2026-12-08):** proyecto `anime-organizer-517022` con Google Drive API y Photos Library API activadas; pantalla de consentimiento Externa en modo Prueba con 1 usuario de prueba; cliente OAuth **Android** con el paquete `com.animeorganizer` y el SHA-1 `75:7C:21:1C:89:6B:99:25:CF:C6:74:60:00:09:CB:9F:1E:77:63:FD`, igual al de la firma del CI.
 - [x] **Unir el PR #11 (1.18):** unido, Release v1.18 publicada.
 - [x] **Registro en Microsoft Entra:** ya no hace falta desde la 1.19 (OneDrive usa su propia app).
+- [ ] **Corregir el comentario de `AndroidManifest.xml` línea 5** en la próxima versión (1.20): dice "No se pide permiso de Internet: todo es local", pero desde la 1.14 la app pide `INTERNET` (Danbooru, ntfy.sh, Drive, Fotos). No se corrige sola porque cambiar el manifiesto vuelve a publicar la Release.
+- [ ] **Agregar pruebas automáticas.** No hay `app/src/test` ni `androidTest`; hoy solo se verifica que compile.
+- [x] **Limpieza del repo (2026-12-11):** borradas las 8 ramas ya unidas en GitHub, sus ramas locales y las worktrees viejas; el `main` de `D:\Anime Organizer` quedó al día.
 - [x] **`AGENTS.md`**: ya está en el repo desde el PR #5.
 
 ## Cómo se trabaja (recordatorio)
