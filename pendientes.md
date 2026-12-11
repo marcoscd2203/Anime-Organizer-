@@ -33,32 +33,46 @@
   - En Ajustes aparece el botón **Instalar versión X**.
 
 ## Pendientes
-- [ ] **Probar la 1.12 en el teléfono.** Nada se probó en un dispositivo real; solo compiló en CI.
-- [ ] **Pasar de 1.11 a 1.12.** Todavía usa el instalador viejo y puede fallar. Si falla, instalar la APK a mano desde la Release v1.12; desde ahí, las siguientes usan el instalador normal.
-- [ ] **Confirmar que el actualizador funciona** cuando salga la 1.13: debe aparecer la pantalla "¿Querés actualizar esta app?".
-- [ ] **Probar la 1.13:** volver a escanear y comprobar que solo se repasan las imágenes con indicios (no toda la galería) y que aparecen las etiquetas de versión (Snow Miku…) en Revisar.
-- [ ] **Probar la 1.14:** buscar un personaje que el modelo no conoce (por rasgos), una descripción en español y "sin" algo; mover resultados a una carpeta; elegir otra carpeta principal en Configurar y comprobar que Miku y Teto se mueven ahí.
-- [ ] **Probar el indicador de versión nueva** cuando salga la 1.14: ícono arriba, punto en Ajustes y aviso con "Descargar" (la búsqueda corre cada 30 minutos).
-- [ ] **Revisar la Papelera.** Comprobar si muestra imágenes que mandaron a la papelera otras apps; depende de lo que MediaStore deje leer.
-- [ ] **Revisar la memoria de escaneo al salir.** Probar **Salir** en medio de una búsqueda y comprobar que al volver no se pierde lo analizado ni aparece un aviso de cierre inesperado. En la 1.15, `Organizer.shutdown()` marca la búsqueda como terminada aunque el modelo no llegue a frenar en 8 s.
-- [ ] **Android 11 (1.15).** En un teléfono con Android 11, activar "Acceso a todos los archivos" desde el aviso de Organizar y comprobar que mover y deshacer ya no piden "Permitir". La papelera sigue pidiendo confirmación por bloque.
-- [ ] **Probar la 1.18:** con imágenes sin analizar, buscar un personaje y comprobar que el análisis arranca solo, que los resultados van apareciendo y que "Organizar en carpeta nueva" mueve las reconocidas a una carpeta con su nombre. Pausar y volver a buscar lo mismo debe retomar. Marcar imágenes y probar "Eliminar" (van a la papelera) y el botón de nube (Drive, Fotos y OneDrive directo; "Otra app" abre Compartir).
-- [ ] **Probar "Mis personajes" (1.18):** agregar un personaje por nombre (ej.: frieren) sin haber analizado la galería; tiene que avisar el color de pelo del filtro y arrancar el análisis solo. Al terminar, la tarjeta muestra cuántas reconoce; tocarlo abre los resultados. Pausar el análisis no debe reanudarse solo hasta volver a abrir la app o agregar otro personaje.
-- [ ] **Probar el filtro de color del buscador (1.18):** buscar un personaje de pelo llamativo (rosa, turquesa…) con imágenes sin analizar; el aviso debe decir "solo se miran las que tienen pelo …" y el progreso, cuántas se descartaron por color. Buscar después otro personaje: las ya descartadas por color no deben volver a abrirse. Personajes de pelo negro, blanco o castaño no filtran.
-- [ ] **Probar la 1.17:** buscar un personaje con parecidos (por ejemplo uno de pelo azul) y comprobar que arriba salen solo imágenes de ese personaje y que los ≈ van al final sin otros personajes conocidos. Comprobar que imágenes de grupo (Roselia) ya no salen como Miku ni Teto.
-- [ ] **Probar la 1.16:** buscar dos cosas seguidas rápido y comprobar que quedan los resultados de la última; que aparezcan las búsquedas recientes con el buscador vacío y que la X y "Borrar historial" funcionen.
-- [ ] **Probar el aviso instantáneo cuando salga la 1.19:** con la 1.18 instalada y la app abierta, la versión nueva debe aparecer segundos después de publicarse.
-- [ ] **Probar OneDrive (1.19):** con la app de OneDrive instalada y la cuenta abierta, marcar imágenes en el buscador y elegir OneDrive; tiene que abrirse OneDrive para elegir la carpeta y subirlas. Sin la app de OneDrive instalada, debe avisarlo.
-- [ ] **Probar Drive y Fotos en el teléfono:** al pedir permiso por primera vez hay que elegir la cuenta cargada como usuario de prueba; otra cuenta la rechaza Google mientras la app esté en modo Prueba (o se agrega como usuario de prueba en Google Auth Platform → Público).
+Desde la 1.12 nada se probó en un teléfono real: solo compiló en CI. Probar en este orden.
+
+### 1. Que el teléfono reciba versiones
+- [ ] **Tener la 1.19 instalada.** Mirar la versión en Ajustes. Si quedó en una anterior a la 1.12, el instalador viejo puede fallar: instalar a mano la APK de la Release v1.19. Desde ahí las siguientes usan el instalador normal.
+- [ ] **Aviso de versión nueva cuando salga la 1.20.** Con la app abierta debe aparecer segundos después de publicarse (ntfy.sh); con la app cerrada, en la revisión cada 15 minutos. Debe verse el ícono arriba, el punto en Ajustes, el botón **Instalar versión X** y la pantalla "¿Querés actualizar esta app?".
+
+### 2. Buscador (1.14–1.18)
+- [ ] **Buscar y organizar (1.18):** con imágenes sin analizar, buscar un personaje y comprobar que el análisis arranca solo, que los resultados van apareciendo y que "Organizar en carpeta nueva" mueve las reconocidas a una carpeta con su nombre. Pausar y volver a buscar lo mismo debe retomar. Marcar imágenes y probar "Eliminar" (van a la papelera).
+- [ ] **Filtro de color (1.18):** buscar un personaje de pelo llamativo (rosa, turquesa…) con imágenes sin analizar; el aviso debe decir "solo se miran las que tienen pelo …" y el progreso, cuántas se descartaron por color. Buscar después otro personaje: las ya descartadas no deben volver a abrirse. Pelo negro, blanco o castaño no filtran.
+- [ ] **Precisión (1.17):** buscar un personaje con parecidos (por ejemplo uno de pelo azul): arriba solo ese personaje y los ≈ al final, sin otros personajes conocidos. Las imágenes de grupo (Roselia) ya no deben salir como Miku ni Teto.
+- [ ] **Búsquedas seguidas y recientes (1.16):** buscar dos cosas seguidas rápido y comprobar que quedan los resultados de la última; con el buscador vacío aparecen las recientes; la X y "Borrar historial" funcionan.
+- [ ] **Consultas y carpeta principal (1.14):** buscar un personaje que el modelo no conoce (por rasgos), una descripción en español y "sin" algo; mover resultados a una carpeta; elegir otra carpeta principal en Configurar y comprobar que Miku y Teto se mueven ahí.
+
+### 3. Mis personajes (1.18)
+- [ ] Agregar un personaje por nombre (ej.: frieren) sin haber analizado la galería: tiene que avisar el color de pelo del filtro y arrancar el análisis solo. Al terminar, la tarjeta muestra cuántas reconoce; tocarla abre los resultados. Un análisis pausado no se reanuda solo hasta volver a abrir la app o agregar otro personaje.
+
+### 4. Subir a la nube (1.18–1.19)
+- [ ] **Drive y Fotos:** al pedir permiso por primera vez, elegir la cuenta cargada como usuario de prueba; otra cuenta la rechaza Google mientras la app esté en modo Prueba (o se agrega en Google Auth Platform → Público).
+- [ ] **OneDrive:** con la app de OneDrive instalada y la cuenta abierta, elegir OneDrive debe abrirla para elegir la carpeta y subir. Sin la app instalada, debe avisarlo. "Otra app" abre Compartir.
+
+### 5. Resto
+- [ ] **Escaneo (1.13):** volver a escanear y comprobar que solo se repasan las imágenes con indicios (no toda la galería) y que aparecen las etiquetas de versión (Snow Miku…) en Revisar.
+- [ ] **Salir (1.12/1.15):** Salir en medio de una búsqueda; al volver no se pierde lo analizado ni aparece un aviso de cierre inesperado. `Organizer.shutdown()` marca la búsqueda como terminada aunque el modelo no frene en 8 s.
+- [ ] **Papelera (1.12):** Restaurar y Eliminar para siempre; comprobar si muestra imágenes que mandaron a la papelera otras apps (depende de lo que MediaStore deje leer).
+- [ ] **Android 11 (1.15):** activar "Acceso a todos los archivos" desde el aviso de Organizar y comprobar que mover y deshacer ya no piden "Permitir". La papelera sigue pidiendo confirmación por bloque.
+
+### Próxima versión (1.20)
+- [ ] **Corregir el comentario de `AndroidManifest.xml` línea 5:** dice "No se pide permiso de Internet: todo es local", pero desde la 1.14 la app pide `INTERNET` (Danbooru, ntfy.sh, Drive, Fotos). Va con la 1.20 porque cambiar el manifiesto vuelve a publicar la Release.
+- [ ] Arreglar lo que salga de las pruebas.
+
+### Más adelante
+- [ ] **Pruebas automáticas.** No hay `app/src/test` ni `androidTest`; hoy solo se verifica que compile. Empezar por lo que no necesita teléfono: `search/QueryResolver.kt` y el filtro de color.
+
+### Hecho
+- [x] **Limpieza del repo (2026-12-11):** borradas las ramas ya unidas en GitHub (solo queda `main`), sus ramas locales y las worktrees viejas; el `main` de `D:\Anime Organizer` quedó al día. Guías con todas las carpetas del código (PR #15).
 - [x] **Registrar la app en Google (verificado el 2026-12-08):** proyecto `anime-organizer-517022` con Google Drive API y Photos Library API activadas; pantalla de consentimiento Externa en modo Prueba con 1 usuario de prueba; cliente OAuth **Android** con el paquete `com.animeorganizer` y el SHA-1 `75:7C:21:1C:89:6B:99:25:CF:C6:74:60:00:09:CB:9F:1E:77:63:FD`, igual al de la firma del CI.
-- [x] **Unir el PR #11 (1.18):** unido, Release v1.18 publicada.
 - [x] **Registro en Microsoft Entra:** ya no hace falta desde la 1.19 (OneDrive usa su propia app).
-- [ ] **Corregir el comentario de `AndroidManifest.xml` línea 5** en la próxima versión (1.20): dice "No se pide permiso de Internet: todo es local", pero desde la 1.14 la app pide `INTERNET` (Danbooru, ntfy.sh, Drive, Fotos). No se corrige sola porque cambiar el manifiesto vuelve a publicar la Release.
-- [ ] **Agregar pruebas automáticas.** No hay `app/src/test` ni `androidTest`; hoy solo se verifica que compile.
-- [x] **Limpieza del repo (2026-12-11):** borradas las 8 ramas ya unidas en GitHub, sus ramas locales y las worktrees viejas; el `main` de `D:\Anime Organizer` quedó al día.
-- [x] **`AGENTS.md`**: ya está en el repo desde el PR #5.
+- [x] **Unir el PR #11 (1.18)** y **`AGENTS.md`** en el repo (PR #5).
 
 ## Cómo se trabaja (recordatorio)
 - Las ramas van con un PR; el CI corre con `gh workflow run build.yml --ref <rama>`.
-- Al unir a `main` se publica una Release que el actualizador instala.
+- Al unir a `main` se publica una Release que el actualizador instala, salvo que el cambio sea solo de archivos `.md`. Cualquier otro cambio, aunque sea un comentario, vuelve a publicar la versión actual: los arreglos menores esperan a la próxima versión.
 - Cada versión sube `versionName`/`versionCode` en `app/build.gradle.kts` y el título del `README.md`.
